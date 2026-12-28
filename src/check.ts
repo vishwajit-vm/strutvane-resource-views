@@ -1,0 +1,236 @@
+/**
+ * Boot-time checks of a view against its model (hub RFC-0037 §4.2), and the screen members a
+ * checked view yields.
+ *
+ * Every rule mirrors what the generated CRUD API will accept, read from the model's metadata
+ * (`model.ts`): a lane query must be a filter the API allows, a sort must be one it allows, and a
+ * move may write only fillable columns. A view that breaks a rule throws
+ * {@link ResourceViewsDefinitionError}, which the provider turns into "this view is off" plus a
+ * report. One broken view never takes the app down.
+ *
+ * Columns a view may never use, whatever their kind:
+ * - hidden ones (`.hidden()`, `.secret()`, the model's `hidden`, sensitive names): the API never
+ *   returns, filters or sorts them, so a view can't either;
+ * - the tenant column (it comes from the request, never from a client) and, for a column a move
+ *   writes, the primary key and `deleted_at`.
+ *
+ * @module
+ */
+
+import type { Permission } from '@strutvane/framework/contracts'
+import type { OrmResourceMetadata } from '@strutvane/framework/database'
+import type { BoardView, CalendarView, ResourceView } from './define.ts'
+import { isInertLabel, LIMITS } from './define.ts'
+import { ResourceViewsDefinitionError } from './errors.ts'
+import { type ColumnFacts, metadataOf, permissionTypeOf } from './model.ts'
+import type { BoardMembers, CalendarMembers, PositionKind } from './shared/contract.ts'
+
+/** A view whose columns fit its model, with what its screen serves. */
+export type CheckedView =
+  | { readonly view: BoardView; readonly permission: Permission; readonly members: BoardMembers }
+  | {
+      readonly view: CalendarView
+      readonly permission: Permission
+      readonly members: CalendarMembers
+    }
+
+const POSITION_KINDS: ReadonlySet<string> = new Set<PositionKind>(['integer', 'double'])
+const DATE_KINDS: ReadonlySet<string> = new Set(['date', 'timestamp'])
+
+/** Context for one view's checks: its metadata and how to name it in errors. */
+class ViewChecker {
+  readonly #view: ResourceView
+  readonly #meta: OrmResourceMetadata
+
+  constructor(view: ResourceView, meta: OrmResourceMetadata) {
+    this.#view = view
+    this.#meta = meta
+  }
+
+  fail(problem: string): never {
+    throw new ResourceViewsDefinitionError(
+      `resource view "${this.#view.name}" on table "${this.#meta.table}": ${problem}`,
+    )
+  }
+
+  /** A column the API serves (present, not hidden, not the tenant column). */
+  readable(member: string, name: string): ColumnFacts {
+    const field = this.#meta.fields.find((candidate) => candidate.name === name)
+    if (field === undefined)
+      this.fail(
+        `${member} "${name}" is not a column of ${this.#meta.table}. Use one of: ${this.#meta.fields
+          .filter((candidate) => !candidate.hidden)
+          .map((candidate) => candidate.name)
+          .join(', ')}.`,
+      )
+    if (field.hidden)
+      this.fail(
+        `${member} "${name}" is hidden from the API (hidden, secret or sensitive), so no view may show it.`,
+      )
+    if (name === this.#meta.tenant)
+      this.fail(
+        `${member} "${name}" is the tenant column; it comes from the request, never from a view.`,
+      )
+    return field
+  }
+
+  /** A column a move writes: readable, fillable, not the primary key or `deleted_at`. */
+  writable(member: string, name: string): ColumnFacts {
+    const field = this.readable(member, name)
+    if (name === this.#meta.primaryKey || name === 'deleted_at')
+      this.fail(
+        `${member} "${name}" can't be changed by a drag (primary key or soft-delete column).`,
+      )
+    if (!field.fillable)
+      this.fail(
+        `${member} "${name}" is not fillable, so the API refuses to change it. Add it to the model's fillable list.`,
+      )
+    return field
+  }
+
+  sortable(member: string, name: string): ColumnFacts {
+    const field = this.readable(member, name)
+    if (!field.sortable) this.fail(`${member} "${name}" is not sortable in the API.`)
+    return field
+  }
+
+  filterable(member: string, field: ColumnFacts, operators: readonly string[]): void {
+    for (const operator of operators)
+      if (!field.filterOperators.includes(operator as ColumnFacts['filterOperators'][number]))
+        this.fail(`${member} "${field.name}" can't be filtered with ${operator} in the API.`)
+  }
+
+  title(): string {
+    const name = this.#view.title ?? this.#meta.titleField
+    this.readable('title', name)
+    return name
+  }
+
+  fields(): readonly string[] {
+    for (const name of this.#view.fields) this.readable('fields', name)
+    return this.#view.fields
+  }
+
+  /** `sort` keys with the primary key appended as a tie-breaker (stable paging). */
+  withTieBreaker(keys: readonly string[]): readonly string[] {
+    const pk = this.#meta.primaryKey
+    const names = keys.map((key) => (key.startsWith('-') ? key.slice(1) : key))
+    return names.includes(pk) ? keys : [...keys, pk]
+  }
+}
+
+/**
+ * `in_progress` → `In progress`: a lane label when the definition gives none.
+ *
+ * @example
+ * laneLabel('on_hold') // 'On hold'
+ */
+export function laneLabel(value: string): string {
+  const words = value.replace(/[_-]+/g, ' ').trim()
+  return words === '' ? value : words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function checkBoard(view: BoardView, meta: OrmResourceMetadata, check: ViewChecker): BoardMembers {
+  const group = check.writable('groupBy', view.groupBy)
+  const values = group.options ?? []
+  if (group.kind !== 'enum' || values.length === 0)
+    check.fail(`groupBy "${view.groupBy}" must be an enum column (t.enum(…)); it is ${group.kind}.`)
+  check.filterable('groupBy', group, ['eq'])
+  for (const value of values)
+    if (!isInertLabel(value) || value.length > 64)
+      check.fail(
+        `the enum value ${JSON.stringify(value.slice(0, 40))} can't be served as a lane name.`,
+      )
+  if (view.lanes === null && values.length > LIMITS.lanes)
+    check.fail(
+      `"${view.groupBy}" has ${values.length} values, more than ${LIMITS.lanes} lanes. List the lanes to show with lanes: [...].`,
+    )
+  const lanes = (view.lanes ?? values.map((value) => ({ value, label: null }))).map((lane) => {
+    if (!values.includes(lane.value))
+      check.fail(`lane "${lane.value}" is not a value of ${view.groupBy} (${values.join(', ')}).`)
+    return { value: lane.value, label: lane.label ?? laneLabel(lane.value) }
+  })
+  let position: { readonly position: string; readonly positionKind: PositionKind } | undefined
+  let sort: readonly string[]
+  if (view.position !== null) {
+    const field = check.writable('position', view.position)
+    if (!POSITION_KINDS.has(field.kind))
+      check.fail(
+        `position "${view.position}" must be an integer or double column (t.integer / t.double); it is ${field.kind}.`,
+      )
+    check.sortable('position', view.position)
+    position = { position: view.position, positionKind: field.kind as PositionKind }
+    sort = check.withTieBreaker([view.position])
+  } else {
+    const keys = view.sort ?? meta.defaultSort.split(',').filter((key) => key !== '')
+    for (const key of keys) check.sortable('sort', key.startsWith('-') ? key.slice(1) : key)
+    sort = check.withTieBreaker(keys)
+  }
+  return {
+    resource: meta.model,
+    primaryKey: meta.primaryKey,
+    groupBy: view.groupBy,
+    lanes,
+    ...position,
+    sort,
+    titleField: check.title(),
+    cardFields: check.fields(),
+    pageSize: view.pageSize,
+    movable: true,
+  }
+}
+
+function checkCalendar(
+  view: CalendarView,
+  meta: OrmResourceMetadata,
+  check: ViewChecker,
+): CalendarMembers {
+  const start = check.sortable('start', view.start)
+  if (!DATE_KINDS.has(start.kind))
+    check.fail(`start "${view.start}" must be a date or timestamp column; it is ${start.kind}.`)
+  check.filterable('start', start, ['gte', 'lt'])
+  let movable = start.fillable && view.start !== 'deleted_at'
+  let end: ColumnFacts | undefined
+  if (view.end !== null) {
+    end = check.readable('end', view.end)
+    if (end.kind !== start.kind)
+      check.fail(
+        `end "${view.end}" must be the same kind as start (${start.kind}); it is ${end.kind}.`,
+      )
+    check.filterable('end', end, end.nullable ? ['gte', 'null'] : ['gte'])
+    movable = movable && end.fillable && view.end !== 'deleted_at'
+  }
+  return {
+    resource: meta.model,
+    primaryKey: meta.primaryKey,
+    start: view.start,
+    ...(end === undefined ? {} : { end: end.name, endNullable: end.nullable }),
+    allDay: start.kind === 'date',
+    titleField: check.title(),
+    cardFields: check.fields(),
+    views: view.views,
+    weekStartsOn: view.weekStartsOn,
+    slotMinutes: view.slotMinutes,
+    pageSize: view.pageSize,
+    maxEvents: view.maxEvents,
+    movable,
+  }
+}
+
+/**
+ * Check a view against its model and build its screen members.
+ *
+ * @throws ResourceViewsDefinitionError naming the view, the table and the column, with the fix
+ *
+ * @example
+ * const checked = checkView(pipeline)
+ * checked.members.lanes // [{ value: 'lead', label: 'Lead' }, …]
+ */
+export function checkView(view: ResourceView): CheckedView {
+  const meta = metadataOf(view.model)
+  const check = new ViewChecker(view, meta)
+  const permission: Permission = view.permission ?? `${permissionTypeOf(meta)}.viewAny`
+  if (view.kind === 'board')
+    return { view, permission, members: Object.freeze(checkBoard(view, meta, check)) }
+  return { view, permission, members: Object.freeze(checkCalendar(view, meta, check)) }
+}
