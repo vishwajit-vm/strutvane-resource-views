@@ -10,11 +10,14 @@ Branch progress for `@strutvane/resource-views` 0.1 (hub RFC-0037, draft hub#90,
 
 - Security review (security-reviewer agent, read-only): 0 critical, 0 high, 1 medium, 5 low, 5 info. Fixed, each with regression tests: CRLF-safe install/uninstall and no file deleted while still imported (installer tests), uninstall refuses to splice a developer's use of the provider, no duplicate import of an already bound name, lane labels that humanize into address-like text fall back to the value (property test), a warning for custom permissions, the derived default permission confirmed by `ResourceCatalogToken`, null-prototype records in client state, `plainText` for placeholder values and problem texts, the PGlite tenancy test now runs as a NOSUPERUSER NOBYPASSRLS role (RLS asserted on). The rest are documented in RFC-0037 §7 (renderer duties, readable-field 422s) and gap G9.
 
+## Gate (agent-reported, 2026-12-28, after the security fixes at 052408f)
+- `npm ci` then `npm run ci` 3x in a row, lane c: all three exit 0. Each run: 17 test files, 164 tests passed; coverage 99.15 statements / 95.79 branches / 100 functions / 99.63 lines (thresholds 90/90/85/90).
+
 ## Half-done
-- Gate 3x under lane c, PR.
+- PR held until RFC-0037 (hub#90) is accepted; GitHub CI on the PR.
 
 ## Next
-- `npm ci` then `npm run ci` 3x (lane c lock), security-reviewer on the diff, fix findings with regression tests, gate 3x again, PR held until RFC-0037 is accepted.
+- Coordinator re-runs the gate 3x; RFC-0037 accepted; then merge the PR (it stages nothing until `RELEASE_ENABLED` and the version PR).
 - After 0.1: `@strutvane/ui` renderers for both screen types (RFC-0037 gap G4); add this repo to tooling `manifest.json`.
 
 ## Framework gaps (RFC-0037 §10)
