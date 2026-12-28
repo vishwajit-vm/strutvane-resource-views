@@ -7,9 +7,9 @@
  * Placeholders are `{name}`; a missing parameter stays visible as `{name}` instead of becoming
  * "undefined" ({@link formatMessage}). Browser-safe: no imports.
  *
- * View titles and descriptions are the app's own text: their keys are
- * `resource-views.view.<name>.title` / `.description`, with the definition's `label` and
- * `description` as the fallback.
+ * View titles, descriptions and lane labels are the app's own text: their keys are
+ * `resource-views.view.<name>.title` / `.description` / `.lane.<value>`, with the definition's
+ * text as the fallback (see `laneLabelKey` for values that can't be a key segment).
  *
  * @module
  */
@@ -21,6 +21,10 @@ export type MessageCatalog = Readonly<Record<string, string>>
 export const RESOURCE_VIEWS_MESSAGES_EN: MessageCatalog = Object.freeze({
   // The sidebar group of the view screens.
   'resource-views.nav.group': 'Views',
+  // The titles of the package's coded errors (registered through errors.register, RFC-0037 §4.4).
+  'errors.resource_views_invalid_definition.title': 'Invalid resource view',
+  'errors.resource_views_invalid_config.title': 'Invalid resource views setting',
+  'errors.resource_views_duplicate_source.title': 'Resource views given twice',
   // Keyboard drag and drop (WCAG 2.1.1, 4.1.3): announced in a polite live region.
   'resource-views.client.instructions':
     'Press Space or Enter to pick up. Use the arrow keys to move, Space or Enter to drop, Escape to cancel.',
@@ -39,6 +43,8 @@ export const RESOURCE_VIEWS_MESSAGES_EN: MessageCatalog = Object.freeze({
     '{title} could not be moved. Your change was undone; try again.',
   'resource-views.client.gone': '{title} was removed or is no longer visible to you.',
   'resource-views.client.stale': 'Someone else changed this list. It was reloaded.',
+  'resource-views.client.throttled':
+    'Too many changes at once. {title} was put back; try again in {seconds} seconds.',
   'resource-views.client.signed_out': 'Your session ended. Sign in again to keep working.',
   'resource-views.client.retry': 'Try again',
   // Single-pointer alternatives (WCAG 2.5.7).

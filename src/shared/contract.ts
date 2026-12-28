@@ -25,14 +25,32 @@ export const CALENDAR_SCREEN_TYPE = 'resource-calendar'
 export const SCREEN_TYPE_VERSION = 1
 
 /**
- * One lane of a board: an enum value and its label (plain text, in the app's default locale).
+ * A label as a catalog key with its fallback text: the shape of the framework's `ScreenText`,
+ * restated here so the browser-side `/client` module needs no framework types. A renderer shows
+ * the app's translation of `key` when it has one, else `fallback`.
  *
  * @example
- * const lane: BoardLane = { value: 'in_progress', label: 'In progress' }
+ * const label: LabelText = { key: 'resource-views.view.pipeline.lane.won', fallback: 'Won' }
+ */
+export interface LabelText {
+  readonly key: string
+  readonly fallback: string
+}
+
+/**
+ * One lane of a board: an enum value and its label (RFC-0037 §4.3). The label's key is
+ * `resource-views.view.<name>.lane.<value>`, resolved per request like every screen text once
+ * the framework knows the type (gap G5); until then its `fallback` shows.
+ *
+ * @example
+ * const lane: BoardLane = {
+ *   value: 'in_progress',
+ *   label: { key: 'resource-views.view.pipeline.lane.in_progress', fallback: 'In progress' },
+ * }
  */
 export interface BoardLane {
   readonly value: string
-  readonly label: string
+  readonly label: LabelText
 }
 
 /** The column kinds a position may have (sent as JSON numbers by the API). */
@@ -44,7 +62,7 @@ export type PositionKind = 'integer' | 'double'
  * @example
  * const members: BoardMembers = {
  *   resource: 'Deal', primaryKey: 'id', groupBy: 'stage',
- *   lanes: [{ value: 'lead', label: 'Lead' }, { value: 'won', label: 'Won' }],
+ *   lanes: [{ value: 'won', label: { key: 'resource-views.view.pipeline.lane.won', fallback: 'Won' } }],
  *   position: 'position', positionKind: 'integer', sort: ['position', 'id'],
  *   titleField: 'name', cardFields: ['amount'], pageSize: 25, movable: true,
  * }
@@ -68,7 +86,7 @@ export interface BoardMembers {
   readonly titleField: string
   /** More columns shown on a card (at most 6). */
   readonly cardFields: readonly string[]
-  /** Cards per lane request (1–100). */
+  /** Cards per lane request (1–100); a renderer clamps it to the server's maximum page size. */
   readonly pageSize: number
   /** Whether cards may be dragged at all (the columns a move writes are fillable). */
   readonly movable: boolean

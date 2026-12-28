@@ -21,6 +21,7 @@ export {
   CALENDAR_SCREEN_TYPE,
   type CalendarMembers,
   type CalendarViewName,
+  type LabelText,
   type PositionKind,
   SCREEN_TYPE_VERSION,
 } from '../shared/contract.ts'
@@ -58,11 +59,14 @@ export {
   assertMoveBody,
   boardMoveBody,
   calendarMoveBody,
+  DEFAULT_RETRY_AFTER_SECONDS,
+  MAX_RETRY_AFTER_SECONDS,
   type MoveBody,
   type MoveOutcome,
   moveColumns,
   moveOutcome,
   problemReason,
+  retryAfterSeconds,
 } from './moves.ts'
 export {
   type CardId,
@@ -77,6 +81,8 @@ export {
 export {
   type CalendarRange,
   canLoadPage,
+  DEFAULT_MAX_PAGE_SIZE,
+  effectivePageSize,
   laneQuery,
   MAX_LIST_DEPTH,
   rangeQueries,

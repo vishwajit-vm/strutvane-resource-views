@@ -3,14 +3,21 @@
  * variants. The integration suites prove the framework's real API accepts them.
  */
 import { describe, expect, test } from 'vitest'
-import { canLoadPage, laneQuery, MAX_LIST_DEPTH, rangeQueries } from '../../src/client/query.ts'
+import {
+  canLoadPage,
+  DEFAULT_MAX_PAGE_SIZE,
+  effectivePageSize,
+  laneQuery,
+  MAX_LIST_DEPTH,
+  rangeQueries,
+} from '../../src/client/query.ts'
 import type { BoardMembers, CalendarMembers } from '../../src/shared/contract.ts'
 
 const board: BoardMembers = {
   resource: 'Task',
   primaryKey: 'id',
   groupBy: 'status',
-  lanes: [{ value: 'todo', label: 'Todo' }],
+  lanes: [{ value: 'todo', label: { key: 'resource-views.view.t.lane.todo', fallback: 'Todo' } }],
   position: 'position',
   positionKind: 'integer',
   sort: ['position', 'id'],
@@ -55,6 +62,23 @@ describe('laneQuery', () => {
     expect(() => laneQuery(board, 'todo', 0)).toThrow(/depth/)
     expect(() => laneQuery(board, 'todo', MAX_LIST_DEPTH / 25 + 1)).toThrow(/depth/)
     expect(canLoadPage(board, 1.5)).toBe(false)
+  })
+})
+
+describe('page size', () => {
+  test('clamped to the server maximum, which an app may lower; a bogus maximum is ignored', () => {
+    expect(effectivePageSize(50, 25)).toBe(25)
+    expect(effectivePageSize(25, 100)).toBe(25)
+    expect(effectivePageSize(25)).toBe(25)
+    expect(effectivePageSize(25, 0)).toBe(25)
+    expect(effectivePageSize(25, 2.5)).toBe(25)
+    expect(laneQuery(board, 'todo', 1, 10).get('page[size]')).toBe('10')
+    const [first] = rangeQueries(calendar, { from: 'a', to: 'b' }, 1, 40)
+    expect(first?.get('page[size]')).toBe('40')
+    // The depth cap follows the clamped size: 10 per page reaches row 10,000 at page 1000.
+    expect(canLoadPage(board, 1000, 10)).toBe(true)
+    expect(canLoadPage(board, 1001, 10)).toBe(false)
+    expect(DEFAULT_MAX_PAGE_SIZE).toBe(100)
   })
 })
 

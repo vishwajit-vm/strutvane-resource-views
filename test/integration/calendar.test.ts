@@ -3,13 +3,18 @@
  * overlap variants) answered by the framework's real CRUD API, and reschedules sent as `PATCH`
  * bodies built by `/client`, for timestamp and date columns.
  */
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { rangeFilterValues, reschedule } from '../../src/client/calendar.ts'
 import { calendarMoveBody } from '../../src/client/moves.ts'
 import { rangeQueries } from '../../src/client/query.ts'
 import { defineCalendar } from '../../src/define.ts'
 import type { CalendarMembers } from '../../src/shared/contract.ts'
 import { actor, ENGINES, Holiday, type ViewsApp, Visit, viewsApp } from '../support/app.ts'
+
+// Framework 0.6's model catalog on the published framework (see support/framework-06.ts).
+vi.mock('@strutvane/framework', async (importOriginal) =>
+  (await import('../support/framework-06.ts')).frameworkWithModelCatalog(importOriginal),
+)
 
 const visits = defineCalendar({
   name: 'visits',

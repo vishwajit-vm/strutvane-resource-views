@@ -3,25 +3,35 @@
  * usable view, registered in the framework's screen registry (RFC-0016). `@strutvane/ui` draws
  * them; this package ships no UI code (decision #144).
  *
- * **Who sees a screen:** `audience: 'any'` with the view's permission, by default the CRUD API's
- * own `<model>.viewAny`, checked by the framework with the app's `PermissionProvider` (none bound
- * → nobody, in every environment). Guests never see one. The manifest also lists the resource
- * only for actors who may list it, and a renderer shows "not found" when it's missing, so a
- * screen never leads anywhere the API would refuse.
+ * **Who sees a screen (both must hold):** `audience: 'any'` with the view's permission, by
+ * default the CRUD API's own `<model>.viewAny`, checked by the framework with the app's
+ * `PermissionProvider` (none bound → nobody, in every environment); **and** a `visible` check that
+ * runs the resource's own policy `viewAny` from the framework's model catalog (`visibility.ts`).
+ * Guests never see one. A renderer also shows "not found" when the resource is missing from the
+ * actor's manifest, so a screen never leads anywhere the API would refuse.
  *
  * **Labels** are catalog keys with the definition's text as the fallback:
  * `resource-views.view.<name>.title` / `.description`, and the sidebar group
  * `resource-views.nav.group` ("Views"), or `resource-views.nav.configured_group` with the
- * configured text as its fallback. Lane labels are plain text inside the type's own members,
- * which the framework does not resolve per request (RFC-0037 gap G5).
+ * configured text as its fallback. Lane labels are catalog texts too
+ * (`resource-views.view.<name>.lane.<value>`); until the framework knows the two types it passes
+ * them through unresolved, so their fallback shows (RFC-0037 gap G5).
  *
  * @module
  */
-import type { Logger, ScreenRegistration, ScreenText } from '@strutvane/framework/contracts'
+import type {
+  Logger,
+  ScreenRegistration,
+  ScreenText,
+  ScreenVisibilityContext,
+} from '@strutvane/framework/contracts'
 import { type Application, ScreenRegistryToken } from '@strutvane/framework/core'
 import type { CheckedView } from './check.ts'
+import type { ModelCatalogLike } from './model-catalog.ts'
+import { reportInvalidView } from './report.ts'
 import type { ResolvedSettings } from './settings.ts'
 import { BOARD_SCREEN_TYPE, CALENDAR_SCREEN_TYPE, SCREEN_TYPE_VERSION } from './shared/contract.ts'
+import { policyVisibility } from './visibility.ts'
 
 /** The package name the screens are registered for (it owns the id prefix `resource-views`). */
 export const RESOURCE_VIEWS_PACKAGE = '@strutvane/resource-views'
@@ -40,15 +50,20 @@ export function clip(text: string, max: number): string {
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join('')}…`
 }
 
+/** A screen's `visible` check. */
+export type VisibleCheck = (context: ScreenVisibilityContext) => Promise<boolean>
+
 /**
- * The registration of one checked view's screen. Pure: the same input gives the same entry.
+ * The registration of one checked view's screen, with its `visible` check. Pure: the same input
+ * gives the same entry.
  *
  * @example
- * viewScreenRegistration(checked, settings).screen.path // '/views/pipeline'
+ * viewScreenRegistration(checked, settings, visible).screen.path // '/views/pipeline'
  */
 export function viewScreenRegistration(
   checked: CheckedView,
   settings: ResolvedSettings,
+  visible: VisibleCheck,
 ): ScreenRegistration {
   const { view } = checked
   const key = `resource-views.view.${view.name}`
@@ -62,6 +77,7 @@ export function viewScreenRegistration(
   return {
     audience: 'any',
     permission: checked.permission,
+    visible,
     screen: {
       id: `resource-views.${view.name}`,
       type: view.kind === 'board' ? BOARD_SCREEN_TYPE : CALENDAR_SCREEN_TYPE,
@@ -77,27 +93,42 @@ export function viewScreenRegistration(
   }
 }
 
+/** The debug hint when the framework is below the peer range (RFC-0037 §4.3, framework floor). */
+const UPGRADE =
+  'Boards and calendars need the screen registry and the model catalog of @strutvane/framework 0.6 or later. Upgrade the framework; until then no view screen is registered.'
+
 /**
  * Register a screen per checked view, in `boot()`. Returns `false` (and registers nothing) on a
- * framework without a screen registry (older than 0.5): there is nothing to draw the views with.
+ * framework without a screen registry or without a model catalog (below 0.6): without the
+ * resource's own policy a screen can't be gated correctly, so none is served (fail closed).
  *
  * @example
- * registerViewScreens(app, checked, settings, logger)
+ * registerViewScreens(app, checked, settings, logger, catalog)
  */
 export function registerViewScreens(
   app: Pick<Application, 'container' | 'make'>,
   checked: readonly CheckedView[],
   settings: ResolvedSettings,
   logger: Logger | undefined,
+  catalog: ModelCatalogLike | undefined,
 ): boolean {
-  if (!app.container.has(ScreenRegistryToken)) {
-    logger?.debug('resource_views.no_screen_registry', {
-      detail:
-        'No screen registry (framework older than 0.5): boards and calendars need it. Upgrade @strutvane/framework to 0.5 or later.',
-    })
+  if (!app.container.has(ScreenRegistryToken) || catalog === undefined) {
+    logger?.debug('resource_views.framework_too_old', { detail: UPGRADE })
     return false
   }
   const registrar = app.make(ScreenRegistryToken).for(RESOURCE_VIEWS_PACKAGE)
-  for (const view of checked) registrar.add(viewScreenRegistration(view, settings))
+  for (const view of checked) {
+    const visible = policyVisibility(catalog, view.table, () => {
+      reportInvalidView(
+        {
+          view: view.view.name,
+          source: view.view.source,
+          problem: `The model catalog has no usable class for the table "${view.table}" (no class, two classes, or the API serves it to admins only), so its policy can't decide who sees the screen. Serve the table with one ResourceController, or register its model in a provider's register().`,
+        },
+        logger,
+      )
+    })
+    registrar.add(viewScreenRegistration(view, settings, visible))
+  }
   return true
 }

@@ -6,7 +6,12 @@
 import { Model, type ModelClass } from '@strutvane/framework/database'
 import fc from 'fast-check'
 import { beforeAll, describe, expect, test } from 'vitest'
-import { checkView, laneLabel } from '../src/check.ts'
+import {
+  checkView as checkWith,
+  laneLabel,
+  laneLabelKey,
+  type PermissionCatalog,
+} from '../src/check.ts'
 import { defineBoard, defineCalendar, isInertLabel } from '../src/define.ts'
 import { ResourceViewsDefinitionError } from '../src/errors.ts'
 import { asModel, metadataOf, permissionTypeOf } from '../src/model.ts'
@@ -15,6 +20,29 @@ import { Holiday, LockedTask, SiteVisit, Task, useTestSchema, Visit } from './su
 beforeAll(async () => {
   await useTestSchema(true)
 })
+
+/** The resource catalog of the test app: each test table's permission type. */
+const TABLES: PermissionCatalog = {
+  describe: (type) => {
+    const table = (
+      { task: 'tasks', visit: 'visits', holiday: 'holidays', siteVisit: 'site_visits' } as const
+    )[type as 'task']
+    return table === undefined ? undefined : { table }
+  },
+}
+
+/** {@link checkWith} with the test app's resource catalog unless another one is given. */
+function checkView(view: Parameters<typeof checkWith>[0], catalog: PermissionCatalog = TABLES) {
+  return checkWith(view, catalog)
+}
+
+/** A served lane: its value and its label as catalog text. */
+function lane(value: string, fallback: string, key = value, view = 'tasks') {
+  return { value, label: { key: `resource-views.view.${view}.lane.${key}`, fallback } }
+}
+
+/** The framework's message-key rule (RFC-0016 §3.8). */
+const MESSAGE_KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,127}$/
 
 function refused(view: Parameters<typeof checkView>[0], message: RegExp): void {
   expect(() => checkView(view)).toThrow(ResourceViewsDefinitionError)
@@ -31,11 +59,7 @@ describe('boards', () => {
       resource: 'Task',
       primaryKey: 'id',
       groupBy: 'status',
-      lanes: [
-        { value: 'todo', label: 'Todo' },
-        { value: 'doing', label: 'Doing' },
-        { value: 'done', label: 'Done' },
-      ],
+      lanes: [lane('todo', 'Todo'), lane('doing', 'Doing'), lane('done', 'Done')],
       position: 'position',
       positionKind: 'integer',
       sort: ['position', 'id'],
@@ -68,10 +92,7 @@ describe('boards', () => {
     )
     expect(checked.permission).toBe('views.tasks')
     expect(checked.members).toMatchObject({
-      lanes: [
-        { value: 'done', label: 'Shipped' },
-        { value: 'todo', label: 'Backlog' },
-      ],
+      lanes: [lane('done', 'Shipped'), lane('todo', 'Backlog')],
     })
   })
 
@@ -98,10 +119,7 @@ describe('boards', () => {
     expect(
       checkView(defineBoard({ ...board, model: fake, lanes: ['v0', 'v1'] })).members,
     ).toMatchObject({
-      lanes: [
-        { value: 'v0', label: 'V0' },
-        { value: 'v1', label: 'V1' },
-      ],
+      lanes: [lane('v0', 'V0'), lane('v1', 'V1')],
     })
   })
 
@@ -118,14 +136,14 @@ describe('boards', () => {
     })
     expect(checkView(defineBoard({ ...board, model: fake })).members).toMatchObject({
       lanes: [
-        { value: '_https:x', label: '_https:x' },
-        { value: '-//cdn', label: '-//cdn' },
-        { value: 'in_review', label: 'In review' },
+        lane('_https:x', '_https:x', '-0'),
+        lane('-//cdn', '-//cdn', '-1'),
+        lane('in_review', 'In review'),
       ],
     })
   })
 
-  test('property: every served lane label is inert text', () => {
+  test('property: every served lane label is inert text under a valid, unique catalog key', () => {
     fc.assert(
       fc.property(
         fc
@@ -136,7 +154,12 @@ describe('boards', () => {
           const fake = fakeModel({ status: { kind: 'enum', options: values, fillable: true } })
           const { members } = checkView(defineBoard({ ...board, model: fake }))
           if (!('lanes' in members)) throw new Error('not a board')
-          for (const lane of members.lanes) expect(isInertLabel(lane.label), lane.label).toBe(true)
+          for (const served of members.lanes) {
+            expect(isInertLabel(served.label.fallback), served.label.fallback).toBe(true)
+            expect(served.label.key).toMatch(MESSAGE_KEY)
+          }
+          const keys = members.lanes.map((served) => served.label.key)
+          expect(new Set(keys).size).toBe(keys.length)
         },
       ),
     )
@@ -242,6 +265,35 @@ describe('models and permissions', () => {
     expect(checkView(defineBoard({ ...board, permission: 'task.viewAny' })).customPermission).toBe(
       false,
     )
+  })
+
+  test('without a resource catalog a derived permission is refused; a custom one is kept', () => {
+    expect(() => checkWith(defineBoard(board))).toThrow(
+      /no resource catalog \(ResourceCatalogToken\)/,
+    )
+    expect(checkWith(defineBoard({ ...board, permission: 'boards.view' })).permission).toBe(
+      'boards.view',
+    )
+  })
+
+  test('the checked view names its table (what the model catalog is asked for)', () => {
+    expect(checkView(defineBoard(board)).table).toBe('tasks')
+    expect(
+      checkView(defineCalendar({ name: 'h', label: 'H', model: Holiday, start: 'day' })).table,
+    ).toBe('holidays')
+  })
+
+  test('lane label keys: the value when it is one key segment and fits, else its position', () => {
+    expect(laneLabelKey('pipeline', 'won', 0)).toBe('resource-views.view.pipeline.lane.won')
+    expect(laneLabelKey('pipeline', 'in-review_2', 1)).toBe(
+      'resource-views.view.pipeline.lane.in-review_2',
+    )
+    for (const value of ['On hold', 'a.b', '-x', 'été', ''])
+      expect(laneLabelKey('pipeline', value, 4)).toBe('resource-views.view.pipeline.lane.-4')
+    const name = 'n'.repeat(49)
+    const fits = 'v'.repeat(128 - `resource-views.view.${name}.lane.`.length)
+    expect(laneLabelKey(name, fits, 2)).toHaveLength(128)
+    expect(laneLabelKey(name, `${fits}v`, 2)).toBe(`resource-views.view.${name}.lane.-2`)
   })
 
   test('the permission type follows the CRUD API: camelCase of the singular table name', () => {

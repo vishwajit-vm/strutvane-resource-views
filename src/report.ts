@@ -1,9 +1,8 @@
 /**
- * Reporting a view that is switched off at boot (RFC-0037 §4.2): once to the framework logger
- * (`resource_views.view_invalid`, error level, with the view, the file and line it was defined
- * at, and the reason), and, with `APP_ENV=local`, also framed on the terminal, where a developer
- * who just ran `node strut dev` will see it. This is the one file that writes to the console
- * (package.json `strutvane.allowConsole`).
+ * Reporting a view that is switched off (RFC-0037 §4.2): once, through the framework logger only
+ * (ADR-0022), as `resource_views.view_invalid` at error level, with the view, the file and line it
+ * was defined at, the reason and how to fix it. With `APP_ENV=local` the framework's console
+ * channel shows it in the terminal, so the package itself never writes to the console.
  *
  * @module
  */
@@ -19,40 +18,19 @@ export interface ViewReport {
 }
 
 /** What the reader is told happens to the view. */
-const EFFECT =
+export const SWITCHED_OFF =
   'This view is switched off (no screen) until it is fixed; the app and every other view keep working.'
 
 /**
- * The framed terminal text of a report.
+ * Log a switched-off view.
  *
  * @example
- * frame({ view: 'pipeline', source: 'app/views/pipeline.ts:4', problem: '…' })
+ * reportInvalidView({ view: 'pipeline', source: null, problem: 'groupBy … is not an enum' }, logger)
  */
-export function frame(report: ViewReport): string {
-  const lines = [
-    `resource view "${report.view}"${report.source === null ? '' : ` (${report.source})`}`,
-    report.problem,
-    EFFECT,
-  ]
-  const rule = '-'.repeat(72)
-  return `${rule}\n${lines.join('\n')}\n${rule}`
-}
-
-/**
- * Log a switched-off view, and print it framed when the app runs locally.
- *
- * @example
- * reportInvalidView({ view: 'pipeline', source: null, problem: 'groupBy … is not an enum' }, logger, true)
- */
-export function reportInvalidView(
-  report: ViewReport,
-  logger: Logger | undefined,
-  local: boolean,
-): void {
+export function reportInvalidView(report: ViewReport, logger: Logger | undefined): void {
   logger?.error('resource_views.view_invalid', {
     view: report.view,
     ...(report.source === null ? {} : { source: report.source }),
-    detail: `${report.problem} ${EFFECT}`,
+    detail: `${report.problem} ${SWITCHED_OFF}`,
   })
-  if (local) console.error(frame(report))
 }

@@ -30,6 +30,8 @@ export type CheckedView = (
   | { readonly view: BoardView; readonly members: BoardMembers }
   | { readonly view: CalendarView; readonly members: CalendarMembers }
 ) & {
+  /** The model's table: what the resource's own policy is looked up by (`ModelCatalogToken`). */
+  readonly table: string
   readonly permission: Permission
   /** Whether the permission is not the CRUD API's own `<type>.viewAny` (see the provider). */
   readonly customPermission: boolean
@@ -125,6 +127,28 @@ class ViewChecker {
   }
 }
 
+/** A catalog key, as the framework's screen validation accepts it (RFC-0016 §3.8). */
+const MESSAGE_KEY_CAP = 128
+/** A lane value usable as one key segment; never starts with `-`, so it can't look like an index. */
+const KEY_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/
+
+/**
+ * The catalog key of a lane's label: `resource-views.view.<name>.lane.<value>`. A value that
+ * can't be one key segment (a space, a dot, a non-ASCII letter) or that would make the key longer
+ * than 128 characters uses its position instead, `lane.-<index>` (a value never starts with
+ * `-` in that form, so the two can't collide).
+ *
+ * @example
+ * laneLabelKey('pipeline', 'won', 3) // 'resource-views.view.pipeline.lane.won'
+ * laneLabelKey('pipeline', 'On hold', 2) // 'resource-views.view.pipeline.lane.-2'
+ */
+export function laneLabelKey(view: string, value: string, index: number): string {
+  const prefix = `resource-views.view.${view}.lane.`
+  return KEY_SEGMENT.test(value) && prefix.length + value.length <= MESSAGE_KEY_CAP
+    ? `${prefix}${value}`
+    : `${prefix}-${index}`
+}
+
 /**
  * `in_progress` → `In progress`: a lane label when the definition gives none.
  *
@@ -151,14 +175,20 @@ function checkBoard(view: BoardView, meta: OrmResourceMetadata, check: ViewCheck
     check.fail(
       `"${view.groupBy}" has ${values.length} values, more than ${LIMITS.lanes} lanes. List the lanes to show with lanes: [...].`,
     )
-  const lanes = (view.lanes ?? values.map((value) => ({ value, label: null }))).map((lane) => {
-    if (!values.includes(lane.value))
-      check.fail(`lane "${lane.value}" is not a value of ${view.groupBy} (${values.join(', ')}).`)
-    // A humanized value can come out address-like (`_https:x` → `Https:x`), which the framework's
-    // screen validation would refuse at boot: fall back to the value itself, already checked inert.
-    const label = lane.label ?? laneLabel(lane.value)
-    return { value: lane.value, label: isInertLabel(label) ? label : lane.value }
-  })
+  const lanes = (view.lanes ?? values.map((value) => ({ value, label: null }))).map(
+    (lane, index) => {
+      if (!values.includes(lane.value))
+        check.fail(`lane "${lane.value}" is not a value of ${view.groupBy} (${values.join(', ')}).`)
+      // A humanized value can come out address-like (`_https:x` → `Https:x`), which the framework's
+      // screen validation would refuse at boot: fall back to the value itself, already checked inert.
+      const label = lane.label ?? laneLabel(lane.value)
+      const fallback = isInertLabel(label) ? label : lane.value
+      return {
+        value: lane.value,
+        label: { key: laneLabelKey(view.name, lane.value, index), fallback },
+      }
+    },
+  )
   let position: { readonly position: string; readonly positionKind: PositionKind } | undefined
   let sort: readonly string[]
   if (view.position !== null) {
@@ -233,7 +263,7 @@ function checkCalendar(
  *
  * @example
  * const checked = checkView(pipeline)
- * checked.members.lanes // [{ value: 'lead', label: 'Lead' }, …]
+ * checked.members.lanes[0] // { value: 'lead', label: { key: 'resource-views.view.pipeline.lane.lead', fallback: 'Lead' } }
  */
 export function checkView(view: ResourceView, catalog?: PermissionCatalog): CheckedView {
   const meta = metadataOf(view.model)
@@ -243,12 +273,13 @@ export function checkView(view: ResourceView, catalog?: PermissionCatalog): Chec
   const permission: Permission = view.permission ?? own
   // The type is derived from the label (the framework's inflector is internal, RFC-0037 G8). When
   // the catalog says it names another table (or none), the default would gate the screen with the
-  // wrong resource's permission: refuse instead of guessing.
-  if (
-    view.permission === null &&
-    catalog !== undefined &&
-    catalog.describe(type)?.table !== meta.table
-  )
+  // wrong resource's permission: refuse instead of guessing. No catalog at all: nothing can
+  // confirm it, so refuse too (fail closed, RFC-0037 §7).
+  if (view.permission === null && catalog === undefined)
+    check.fail(
+      `no resource catalog (ResourceCatalogToken) is bound, so the CRUD API's permission name for ${meta.table} can't be confirmed. Set permission: '<type>.viewAny' on the view, or run the app on the v2 Application, which binds the catalog.`,
+    )
+  if (view.permission === null && catalog?.describe(type)?.table !== meta.table)
     check.fail(
       `the CRUD API's permission name for ${meta.table} could not be derived (got "${type}"). Set permission: '<type>.viewAny' on the view, with the type your PermissionProvider uses for ${meta.table}.`,
     )
@@ -256,12 +287,14 @@ export function checkView(view: ResourceView, catalog?: PermissionCatalog): Chec
   if (view.kind === 'board')
     return {
       view,
+      table: meta.table,
       permission,
       customPermission,
       members: Object.freeze(checkBoard(view, meta, check)),
     }
   return {
     view,
+    table: meta.table,
     permission,
     customPermission,
     members: Object.freeze(checkCalendar(view, meta, check)),

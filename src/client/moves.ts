@@ -119,9 +119,14 @@ export function calendarMoveBody(
  * - `reject` (403, 422 and other 4xx): roll back, show the problem's reason;
  * - `gone` (404, 410): remove the card and reload its lane;
  * - `stale` (409, 412): roll back and reload;
- * - `retry` (network failure, 5xx, 429): roll back and offer to try again.
+ * - `throttled` (429): roll back; offer to try again only after `Retry-After`
+ *   ({@link retryAfterSeconds});
+ * - `retry` (network failure, 5xx): roll back and offer to try again.
+ *
+ * After any rollback that may have left a lane or range stale, the renderer reloads it; it never
+ * sends compensating writes.
  */
-export type MoveOutcome = 'confirm' | 'reauth' | 'reject' | 'gone' | 'stale' | 'retry'
+export type MoveOutcome = 'confirm' | 'reauth' | 'reject' | 'gone' | 'stale' | 'throttled' | 'retry'
 
 /**
  * The outcome for an HTTP status, or `'network'` when no response arrived.
@@ -135,8 +140,42 @@ export function moveOutcome(status: number | 'network'): MoveOutcome {
   if (status === 401) return 'reauth'
   if (status === 404 || status === 410) return 'gone'
   if (status === 409 || status === 412) return 'stale'
-  if (status === 429 || status >= 500) return 'retry'
+  if (status === 429) return 'throttled'
+  if (status >= 500) return 'retry'
   return 'reject'
+}
+
+/** The wait when a 429 carries no usable `Retry-After`, in seconds. */
+export const DEFAULT_RETRY_AFTER_SECONDS = 5
+
+/** The longest wait honoured, in seconds: a larger value is capped, so the retry stays reachable. */
+export const MAX_RETRY_AFTER_SECONDS = 3600
+
+/**
+ * How many seconds to wait before offering a retry after a 429, from its `Retry-After` header
+ * (RFC 9110 §10.2.3): either a number of seconds or an HTTP date. A missing or unreadable header
+ * gives {@link DEFAULT_RETRY_AFTER_SECONDS}; a date in the past gives 0; anything longer than
+ * {@link MAX_RETRY_AFTER_SECONDS} is capped.
+ *
+ * @example
+ * retryAfterSeconds('30') // 30
+ * retryAfterSeconds('Wed, 21 Oct 2026 07:28:00 GMT', Date.parse('2026-10-21T07:27:00Z')) // 60
+ */
+export function retryAfterSeconds(
+  header: string | null | undefined,
+  now: number = Date.now(),
+): number {
+  const value = header?.trim() ?? ''
+  let seconds: number
+  if (/^\d{1,10}$/.test(value)) seconds = Number(value)
+  else {
+    const at = /^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)
+      ? Date.parse(value)
+      : Number.NaN
+    if (Number.isNaN(at)) return DEFAULT_RETRY_AFTER_SECONDS
+    seconds = Math.max(0, Math.ceil((at - now) / 1000))
+  }
+  return Math.min(seconds, MAX_RETRY_AFTER_SECONDS)
 }
 
 /**

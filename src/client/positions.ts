@@ -8,9 +8,13 @@
  * after the last loaded card) would reach cards on a page not loaded yet, the plan asks for the
  * next page first, because those cards' positions decide whether there is room.
  *
- * Each update is a `PATCH` through the resource's own API; there is no atomic bulk reorder in the
- * framework yet (RFC-0037 gap G1), so a renderer sends them one after another and rolls all of
- * them back on the first failure.
+ * Each update is a `PATCH` to another row through the resource's own API: it needs that row's own
+ * `update` right, fires its model events and audit entries and bumps its `updated_at`. That is
+ * why a plan has at most {@link MAX_PLAN_UPDATES} updates. There is no atomic bulk reorder in the
+ * framework yet (RFC-0037 gap G1), so a renderer sends them one after another. On the first
+ * failure it sends no more, makes **no compensating writes**, rolls its local state back and
+ * reloads the lane from the server, which then shows what was really saved. A `double` position
+ * column almost never needs a shift.
  *
  * @module
  */
@@ -19,8 +23,8 @@ import type { PositionKind } from '../shared/contract.ts'
 /** The gap new positions leave between neighbours. */
 export const POSITION_STEP = 1024
 
-/** The most updates one drop may need; past it the lane must be renumbered first. */
-export const MAX_PLAN_UPDATES = 100
+/** The most updates one drop may need (RFC-0037 §5.2); past it the lane must be renumbered first. */
+export const MAX_PLAN_UPDATES = 20
 
 /** A row's identity, as its primary key arrives in JSON. */
 export type CardId = string | number

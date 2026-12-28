@@ -8,9 +8,12 @@ import {
   assertMoveBody,
   boardMoveBody,
   calendarMoveBody,
+  DEFAULT_RETRY_AFTER_SECONDS,
+  MAX_RETRY_AFTER_SECONDS,
   moveColumns,
   moveOutcome,
   problemReason,
+  retryAfterSeconds,
 } from '../../src/client/moves.ts'
 import type { BoardMembers, CalendarMembers } from '../../src/shared/contract.ts'
 
@@ -19,8 +22,8 @@ const board: BoardMembers = {
   primaryKey: 'id',
   groupBy: 'status',
   lanes: [
-    { value: 'todo', label: 'Todo' },
-    { value: 'done', label: 'Done' },
+    { value: 'todo', label: { key: 'resource-views.view.t.lane.todo', fallback: 'Todo' } },
+    { value: 'done', label: { key: 'resource-views.view.t.lane.done', fallback: 'Done' } },
   ],
   position: 'position',
   positionKind: 'integer',
@@ -142,10 +145,30 @@ describe('outcomes', () => {
     expect(moveOutcome(410)).toBe('gone')
     expect(moveOutcome(409)).toBe('stale')
     expect(moveOutcome(412)).toBe('stale')
-    expect(moveOutcome(429)).toBe('retry')
+    expect(moveOutcome(429)).toBe('throttled')
     expect(moveOutcome(503)).toBe('retry')
     expect(moveOutcome('network')).toBe('retry')
     expect(moveOutcome(302)).toBe('reject')
+  })
+
+  test('Retry-After: seconds or an HTTP date; missing or unreadable gives the default; capped', () => {
+    const now = Date.parse('2026-10-21T07:27:00Z')
+    expect(retryAfterSeconds('30', now)).toBe(30)
+    expect(retryAfterSeconds(' 0 ', now)).toBe(0)
+    expect(retryAfterSeconds('Wed, 21 Oct 2026 07:28:00 GMT', now)).toBe(60)
+    expect(retryAfterSeconds('Wed, 21 Oct 2026 07:26:00 GMT', now)).toBe(0)
+    expect(retryAfterSeconds('99999999', now)).toBe(MAX_RETRY_AFTER_SECONDS)
+    for (const header of [
+      null,
+      undefined,
+      '',
+      '-5',
+      '1.5',
+      'soon',
+      'Wed, 99 Oct 2026 07:28:00 GMT',
+    ])
+      expect(retryAfterSeconds(header, now)).toBe(DEFAULT_RETRY_AFTER_SECONDS)
+    expect(retryAfterSeconds('2')).toBe(2)
   })
 
   test('problem reasons: first issue, then detail, then title; cleaned and capped', () => {

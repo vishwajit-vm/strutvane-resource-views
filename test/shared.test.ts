@@ -32,7 +32,7 @@ describe('messages', () => {
       expect(RESOURCE_VIEWS_MESSAGES_EN[`resource-views.client.${name}`], name).toBeTypeOf('string')
     expect(Object.isFrozen(RESOURCE_VIEWS_MESSAGES_EN)).toBe(true)
     for (const [key, text] of Object.entries(RESOURCE_VIEWS_MESSAGES_EN)) {
-      expect(key).toMatch(/^resource-views\.[a-z_.]+$/)
+      expect(key).toMatch(/^(?:resource-views\.[a-z_.]+|errors\.resource_views_[a-z_]+\.title)$/)
       expect(text).not.toMatch(/[<>\\]/)
     }
   })

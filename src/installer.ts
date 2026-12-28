@@ -78,8 +78,9 @@ export default defineConfig(() => ({
  */
 export const VIEWS_TEMPLATE = `// Your boards and calendars (@strutvane/resource-views), drawn by the admin UI.
 //
-// A board needs an enum column (its values are the lanes) and, to keep a manual order, an integer
-// position column. A calendar needs a date or timestamp column. For a Deal and a Visit model:
+// A board needs an enum column (its values are the lanes) and, to keep a manual order, a double
+// (or integer) position column. Rows whose enum column is NULL are not on the board, and no drag
+// sets NULL. A calendar needs a date or timestamp column. For a Deal and a Visit model:
 //
 //   import { defineBoard, defineCalendar, type ResourceView } from '@strutvane/resource-views'
 //   import { Deal } from '../models/deal.ts'
@@ -95,10 +96,14 @@ export const VIEWS_TEMPLATE = `// Your boards and calendars (@strutvane/resource
 // A drag saves through the model's own API, so the columns it changes must be fillable; columns
 // named like starts_at also need allowSensitive: ['starts_at', 'ends_at'] in the model.
 //
+// Indexes keep boards and calendars fast on big tables: (stage, position, id) for the board and
+// (starts_at) for the calendar, in a migration of your own.
+//
 // Columns are checked when the app starts: a view that doesn't fit its model is switched off and
 // logged with its file and line; the rest keep working.
 //
-// Who sees a view: users with the model's <model>.viewAny permission (deal.viewAny). Every card
+// Who sees a view: users with the model's <model>.viewAny permission (deal.viewAny) whom the
+// model's own policy also lets list it. Every card
 // and every drag goes through the model's own API, so its policy decides what each user sees and
 // may change; a refused drag snaps back with the reason.
 import type { ResourceView } from '@strutvane/resource-views'
@@ -117,7 +122,7 @@ export default createResourceViewsProvider({ views })
 
 /** The installer's last message: what to do next. */
 export const NEXT_STEPS: string =
-  "Resource views are installed; there is none yet. Next: declare a board or calendar on one of your own models in app/views/index.ts (the file shows how). A view appears in the admin for users with the model's <model>.viewAny permission, and every card and drag goes through the model's own API, so its policy decides. The installer never edits your models or policies."
+  "Resource views are installed; there is none yet. Next: declare a board or calendar on one of your own models in app/views/index.ts (the file shows how). A view appears in the admin for users with the model's <model>.viewAny permission whom the model's own policy lets list it, and every card and drag goes through the model's own API, so its policy decides. The admin draws views from the @strutvane/ui release that supports resource-board and resource-calendar screens (not released yet; until then the screens are served but not drawn). Needs @strutvane/framework 0.6. The installer never edits your models or policies."
 
 async function readIfExists(ctx: DevkitInstallContext, path: string): Promise<string | undefined> {
   return (await ctx.fs.exists(path)) ? ctx.fs.read(path) : undefined

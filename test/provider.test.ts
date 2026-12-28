@@ -1,17 +1,42 @@
 /**
  * The provider through a real booted Application: settings, switched-off views, the screens the
- * framework serves (validated by its real screen registry), and the warnings an operator needs.
+ * framework serves (validated by its real screen registry and gated by the resource's own policy
+ * through the model catalog), one source of views, error codes, and the warnings an operator needs.
  */
-import { createApp, LoggerToken } from '@strutvane/framework/core'
-import { describe, expect, test } from 'vitest'
+import {
+  createApp,
+  defineProvider,
+  ErrorRegistryToken,
+  LoggerToken,
+} from '@strutvane/framework/core'
+import { describe, expect, test, vi } from 'vitest'
 import { defineBoard, defineCalendar } from '../src/define.ts'
+import { RESOURCE_VIEWS_ERROR_CODES, ResourceViewsDuplicateSourceError } from '../src/errors.ts'
 import provider, {
   createResourceViewsProvider,
   ResourceViewsToken,
+  registerErrorCodes,
   usableViews,
 } from '../src/provider.ts'
 import { viewScreenRegistration } from '../src/screens.ts'
-import { actor, Holiday, MemoryLogger, Task, useTestSchema, viewsApp } from './support/app.ts'
+import {
+  actor,
+  Holiday,
+  MemoryLogger,
+  SERVED_POLICIES,
+  Task,
+  useTestSchema,
+  viewsApp,
+} from './support/app.ts'
+
+vi.mock('@strutvane/framework', async (importOriginal) =>
+  (await import('./support/framework-06.ts')).frameworkWithModelCatalog(importOriginal),
+)
+
+/** A resource catalog that confirms the test tables' permission types. */
+const resources = {
+  describe: (type: string) => ({ task: { table: 'tasks' }, holiday: { table: 'holidays' } })[type],
+}
 
 const tasks = defineBoard({ name: 'tasks', label: 'Tasks', model: Task, groupBy: 'status' })
 const holidays = defineCalendar({
@@ -26,8 +51,9 @@ const holidays = defineCalendar({
 
 async function screens(
   t: Awaited<ReturnType<typeof viewsApp>>,
+  who = actor('1'),
 ): Promise<Record<string, unknown>[]> {
-  const { body } = await t.json('GET', '/.well-known/strutvane.json', { actor: actor('1') })
+  const { body } = await t.json('GET', '/.well-known/strutvane.json', { actor: who })
   return (body['screens'] ?? []) as Record<string, unknown>[]
 }
 
@@ -86,7 +112,7 @@ describe('provider', () => {
     expect(String(report?.fields?.['source'])).toMatch(/provider\.test\.ts:\d+$/)
   })
 
-  test('a view with its own permission is served under it, with a warning', async () => {
+  test('a view with its own permission is served under it, logged once at info level', async () => {
     const custom = defineBoard({
       name: 'custom',
       label: 'Custom',
@@ -96,10 +122,65 @@ describe('provider', () => {
     })
     const t = await viewsApp({ views: [custom], granted: ['boards.view'] })
     expect((await screens(t)).map((screen) => screen['id'])).toEqual(['resource-views.custom'])
-    const warning = t.logger.entries.find(
+    const notes = t.logger.entries.filter(
       (entry) => entry.message === 'resource_views.custom_permission',
     )
-    expect(warning?.fields).toMatchObject({ view: 'custom', permission: 'boards.view' })
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatchObject({
+      level: 'info',
+      fields: { view: 'custom', permission: 'boards.view' },
+    })
+    expect(t.logger.messages('warn')).toEqual([])
+  })
+
+  test('a custom permission narrows only: the resource policy still has to let the actor list', async () => {
+    const custom = defineBoard({
+      name: 'custom',
+      label: 'Custom',
+      model: Task,
+      groupBy: 'status',
+      permission: 'boards.view',
+    })
+    const t = await viewsApp({ views: [custom], granted: ['boards.view'] })
+    expect(await screens(t, actor('2', ['unlisted']))).toEqual([])
+  })
+
+  test('the permission alone is not enough: an actor the resource policy refuses gets no entry', async () => {
+    const t = await viewsApp({ views: [tasks, holidays] })
+    const refused = actor('2', ['unlisted'])
+    // The API refuses this actor the list too: the screen and the API agree.
+    expect((await t.json('GET', '/api/tasks', { actor: refused })).status).toBe(403)
+    expect((await screens(t, refused)).map((screen) => screen['id'])).toEqual([
+      'resource-views.holidays',
+    ])
+    const admin = actor('3', ['admin', 'unlisted'])
+    expect((await screens(t, admin)).map((screen) => screen['id']).sort()).toEqual([
+      'resource-views.holidays',
+      'resource-views.tasks',
+    ])
+  })
+
+  test('a table the model catalog does not know: its screen is hidden, reported once', async () => {
+    const t = await viewsApp({
+      views: [tasks, holidays],
+      catalog: { holidays: SERVED_POLICIES['holidays'] },
+    })
+    expect((await screens(t)).map((screen) => screen['id'])).toEqual(['resource-views.holidays'])
+    expect((await screens(t)).map((screen) => screen['id'])).toEqual(['resource-views.holidays'])
+    const reports = t.logger.entries.filter(
+      (entry) => entry.message === 'resource_views.view_invalid',
+    )
+    expect(reports).toHaveLength(1)
+    expect(reports[0]?.fields).toMatchObject({
+      view: 'tasks',
+      detail: expect.stringContaining('no usable class for the table "tasks"'),
+    })
+  })
+
+  test('without a model catalog (a framework below 0.6) no screen is registered', async () => {
+    const t = await viewsApp({ views: [tasks, holidays], catalog: null })
+    expect(await screens(t)).toEqual([])
+    expect(t.logger.messages('debug')).toContain('resource_views.framework_too_old')
   })
 
   test('two views with one name are both switched off, reported once', async () => {
@@ -128,10 +209,84 @@ describe('provider', () => {
     app.container.value(ResourceViewsToken, [tasks, broken])
     await app.boot()
     expect(provider.name).toBe('@strutvane/resource-views')
-    // The token was read (the broken view was checked and reported).
-    expect(logger.messages('error')).toEqual(['resource_views.view_invalid'])
+    // The token was read: both views were checked. A core app binds no resource catalog, so the
+    // derived permission can't be confirmed and that view is off too (fail closed).
+    const reports = logger.entries.filter(
+      (entry) => entry.message === 'resource_views.view_invalid',
+    )
+    expect(reports.map((entry) => entry.fields?.['view']).sort()).toEqual(['broken', 'tasks'])
+    expect(
+      String(reports.find((entry) => entry.fields?.['view'] === 'tasks')?.fields?.['detail']),
+    ).toContain('no resource catalog')
     // A core app without the v2 screen registry: nothing to register, said at debug level.
-    expect(logger.messages('debug')).toContain('resource_views.no_screen_registry')
+    expect(logger.messages('debug')).toContain('resource_views.framework_too_old')
+  })
+
+  test('views bound before the provider registers, and passed as views: the boot stops', async () => {
+    await useTestSchema()
+    const app = createApp({
+      config: {},
+      providers: [createResourceViewsProvider({ views: [tasks] })],
+    })
+    app.container.value(ResourceViewsToken, [holidays])
+    const error = await app.boot().then(
+      () => undefined,
+      (caught: unknown) => caught,
+    )
+    // The framework wraps a provider's error; ours is the cause.
+    expect((error as Error).cause).toBeInstanceOf(ResourceViewsDuplicateSourceError)
+  })
+
+  test('views rebound by a later provider, and passed as views: the boot stops naming both', async () => {
+    await useTestSchema()
+    const rebinding = defineProvider({
+      name: 'test.rebinding',
+      register(app) {
+        app.container.value(ResourceViewsToken, [holidays])
+      },
+    })
+    const app = createApp({
+      config: {},
+      providers: [createResourceViewsProvider({ views: [tasks] }), rebinding],
+    })
+    const error = await app.boot().then(
+      () => undefined,
+      (caught: unknown) => caught,
+    )
+    const cause = (error as Error).cause
+    expect(cause).toBeInstanceOf(ResourceViewsDuplicateSourceError)
+    expect(cause).toMatchObject({
+      code: 'resource_views_duplicate_source',
+      message: expect.stringMatching(/ResourceViewsToken.*createResourceViewsProvider/),
+    })
+  })
+
+  test('registers its error codes with catalog titles; registering again adds nothing', async () => {
+    const app = createApp({ config: {}, providers: [createResourceViewsProvider()] })
+    await app.boot()
+    const registry = app.make(ErrorRegistryToken)
+    const before = registry.list().length
+    registerErrorCodes(registry)
+    expect(registry.list()).toHaveLength(before)
+    for (const code of Object.values(RESOURCE_VIEWS_ERROR_CODES))
+      expect(registry.get(code)).toMatchObject({ owner: '@strutvane/resource-views', status: 500 })
+    expect(registry.get('resource_views_duplicate_source')?.title).toBe(
+      'Resource views given twice',
+    )
+  })
+
+  test('a code another package owns is never taken over', () => {
+    const registered: unknown[] = []
+    const registry = {
+      register: (definition: unknown) => {
+        registered.push(definition)
+        throw new Error('already registered by @someone/else')
+      },
+      get: () => ({ code: 'x', status: 400, title: 'x', owner: '@someone/else' }),
+      list: () => [],
+    }
+    expect(() => registerErrorCodes(registry)).toThrow(/@someone\/else/)
+    expect(registered).toHaveLength(1)
   })
 
   test('no views bound and none passed: nothing happens', async () => {
@@ -153,19 +308,20 @@ describe('usableViews', () => {
         throw new TypeError('boom')
       },
     })
-    expect(() => usableViews([exploding], undefined, false)).toThrow(TypeError)
+    expect(() => usableViews([exploding], undefined, resources)).toThrow(TypeError)
   })
 
   test('a registration clips a long sidebar group', async () => {
     await useTestSchema()
-    const [checked] = usableViews([tasks], undefined, false)
+    const [checked] = usableViews([tasks], undefined, resources)
     if (checked === undefined) throw new Error('not usable')
-    const registration = viewScreenRegistration(checked, {
-      enabled: true,
-      uiPath: '/views',
-      navigation: true,
-      navigationGroup: 'g'.repeat(60),
-    })
+    const visible = async (): Promise<boolean> => true
+    const registration = viewScreenRegistration(
+      checked,
+      { enabled: true, uiPath: '/views', navigation: true, navigationGroup: 'g'.repeat(60) },
+      visible,
+    )
+    expect(registration.visible).toBe(visible)
     const nav = registration.screen['nav'] as { group: { fallback: string } }
     expect([...nav.group.fallback]).toHaveLength(40)
     expect(nav.group.fallback.endsWith('…')).toBe(true)

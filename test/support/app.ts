@@ -61,6 +61,7 @@ import {
 import { afterEach } from 'vitest'
 import './tables.ts'
 import type { ResourceView } from '../../src/define.ts'
+import { modelCatalogToken } from '../../src/model-catalog.ts'
 import { createResourceViewsProvider } from '../../src/provider.ts'
 
 /** A generated 32-byte key (never a fixed test value). */
@@ -184,12 +185,14 @@ function has(user: AuthUser | null, role: string): boolean {
 
 /**
  * Tasks and visits: admins see and change everything; others see their own rows and change them
- * unless they have the `readonly` role. Holidays: every signed-in user.
+ * unless they have the `readonly` role. An actor with the `unlisted` role may not list them at
+ * all (an app policy refusing someone the PermissionProvider would allow). Holidays: every
+ * signed-in user.
  */
 function ownedPolicy(): Policy<{ readonly owner_id?: unknown }> {
   return {
     before: (user) => (has(user, 'admin') ? true : undefined),
-    viewAny: (user) => user !== null,
+    viewAny: (user) => user !== null && !has(user, 'unlisted'),
     view: (user, row) => user !== null && row.owner_id === String(user.id),
     viewScope: (user) =>
       user === null ? false : [{ column: 'owner_id', equals: String(user.id) }],
@@ -197,6 +200,9 @@ function ownedPolicy(): Policy<{ readonly owner_id?: unknown }> {
       user !== null && row.owner_id === String(user.id) && !has(user, 'readonly'),
   }
 }
+
+const TASK_POLICY = ownedPolicy()
+const VISIT_POLICY = ownedPolicy()
 
 const openPolicy: Policy<unknown> = {
   viewAny: (user) => user !== null,
@@ -321,7 +327,21 @@ export interface ViewsAppOptions {
   readonly runtimeRole?: boolean
   /** Extra providers (after the views provider). */
   readonly providers?: readonly Provider[]
+  /**
+   * The model catalog's answers by table (framework 0.6, bound only when the test file mocks the
+   * framework with `support/framework-06.ts`). Default: each served table with the policy the API
+   * serves it under. `null`: no catalog bound.
+   */
+  readonly catalog?: Readonly<Record<string, Policy<unknown> | undefined>> | null
 }
+
+/** The policies the test app's CRUD API serves, by table. */
+export const SERVED_POLICIES: Readonly<Record<string, Policy<unknown>>> = Object.freeze({
+  tasks: TASK_POLICY as Policy<unknown>,
+  visits: VISIT_POLICY as Policy<unknown>,
+  holidays: openPolicy,
+  site_visits: openPolicy,
+})
 
 /** What {@link viewsApp} returns. */
 export interface ViewsApp {
@@ -385,8 +405,8 @@ export async function viewsApp(options: ViewsAppOptions = {}): Promise<ViewsApp>
         { name: 'test.tenant' },
       )
       const registry = app.make(PolicyRegistryToken)
-      registry.register(Task, ownedPolicy())
-      registry.register(Visit, ownedPolicy())
+      registry.register(Task, TASK_POLICY)
+      registry.register(Visit, VISIT_POLICY)
       registry.register(Holiday, openPolicy)
       registry.register(SiteVisit, openPolicy)
     }
@@ -439,6 +459,15 @@ export async function viewsApp(options: ViewsAppOptions = {}): Promise<ViewsApp>
   app.container.value(LoggerToken, logger)
   app.container.value(DatabaseConnectionToken, connection)
   if (granted !== null) app.container.value(PermissionProviderToken, permissions(granted))
+  const catalogToken = modelCatalogToken()
+  const answers = options.catalog === undefined ? SERVED_POLICIES : options.catalog
+  if (catalogToken !== undefined && answers !== null)
+    app.container.value(catalogToken, {
+      async forTable(table: string) {
+        const policy = Object.hasOwn(answers, table) ? answers[table] : undefined
+        return policy === undefined ? undefined : Object.freeze({ policy })
+      },
+    })
   await app.boot()
   cleanups.push(() => app.shutdown().then(() => undefined))
   return {

@@ -15,7 +15,13 @@
  *
  * @module
  */
-export { type CheckedView, checkView, laneLabel } from './check.ts'
+export {
+  type CheckedView,
+  checkView,
+  laneLabel,
+  laneLabelKey,
+  type PermissionCatalog,
+} from './check.ts'
 export {
   type BoardOptions,
   type BoardView,
@@ -29,9 +35,20 @@ export {
   TEXT_CAPS,
   type ViewCommonOptions,
 } from './define.ts'
-export { ResourceViewsConfigError, ResourceViewsDefinitionError } from './errors.ts'
+export {
+  RESOURCE_VIEWS_ERROR_CODES,
+  ResourceViewsConfigError,
+  ResourceViewsDefinitionError,
+  ResourceViewsDuplicateSourceError,
+  type ResourceViewsErrorCode,
+} from './errors.ts'
 export { asModel, metadataOf, permissionTypeOf, type ViewModel } from './model.ts'
-export { RESOURCE_VIEWS_PACKAGE, registerViewScreens, viewScreenRegistration } from './screens.ts'
+export {
+  RESOURCE_VIEWS_PACKAGE,
+  registerViewScreens,
+  type VisibleCheck,
+  viewScreenRegistration,
+} from './screens.ts'
 export {
   CONFIG_KEY,
   DEFAULT_UI_PATH,
@@ -46,6 +63,7 @@ export {
   CALENDAR_SCREEN_TYPE,
   type CalendarMembers,
   type CalendarViewName,
+  type LabelText,
   type PositionKind,
   SCREEN_TYPE_VERSION,
 } from './shared/contract.ts'

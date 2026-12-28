@@ -14,14 +14,42 @@ import type { BoardMembers, CalendarMembers } from '../shared/contract.ts'
 /** The framework refuses pages that reach past this many rows (`page_too_deep`). */
 export const MAX_LIST_DEPTH = 10_000
 
+/** The list API's largest page when the app doesn't lower it (the ORM's default cap). */
+export const DEFAULT_MAX_PAGE_SIZE = 100
+
+/**
+ * The page size to request: the view's, clamped to the server's maximum page size, which an app
+ * may set below 100 (RFC-0037 §5.1). A server maximum that isn't a positive whole number is
+ * ignored.
+ *
+ * @example
+ * effectivePageSize(50, 25) // 25
+ */
+export function effectivePageSize(
+  pageSize: number,
+  serverMax: number = DEFAULT_MAX_PAGE_SIZE,
+): number {
+  return Number.isSafeInteger(serverMax) && serverMax >= 1
+    ? Math.min(pageSize, serverMax)
+    : pageSize
+}
+
 /**
  * Whether page `page` of a lane can still be requested (the framework's depth cap).
  *
  * @example
  * canLoadPage({ pageSize: 25 }, 400) // true; page 401 would reach row 10,025
  */
-export function canLoadPage(view: Pick<BoardMembers, 'pageSize'>, page: number): boolean {
-  return Number.isSafeInteger(page) && page >= 1 && page * view.pageSize <= MAX_LIST_DEPTH
+export function canLoadPage(
+  view: Pick<BoardMembers, 'pageSize'>,
+  page: number,
+  serverMax: number = DEFAULT_MAX_PAGE_SIZE,
+): boolean {
+  return (
+    Number.isSafeInteger(page) &&
+    page >= 1 &&
+    page * effectivePageSize(view.pageSize, serverMax) <= MAX_LIST_DEPTH
+  )
 }
 
 /** `fields=`: only what a card shows and what a move needs (the API adds the primary key). */
@@ -31,15 +59,16 @@ function fieldsParam(names: readonly (string | undefined)[]): string {
   return unique.join(',')
 }
 
-function assertPage(view: Pick<BoardMembers, 'pageSize'>, page: number): void {
-  if (!canLoadPage(view, page))
+function assertPage(view: Pick<BoardMembers, 'pageSize'>, page: number, serverMax: number): void {
+  if (!canLoadPage(view, page, serverMax))
     throw new RangeError(
       `Page ${page} is past the list API's depth of ${MAX_LIST_DEPTH} rows; narrow the view instead.`,
     )
 }
 
 /**
- * The query for page `page` of one lane.
+ * The query for page `page` of one lane. `serverMax` is the resource's maximum page size from the
+ * manifest, when it says.
  *
  * @throws RangeError when `lane` is not one of the board's lanes, or the page is past the depth cap
  *
@@ -47,14 +76,19 @@ function assertPage(view: Pick<BoardMembers, 'pageSize'>, page: number): void {
  * laneQuery(board, 'won').toString()
  * // 'filter%5Bstage%5D%5Beq%5D=won&sort=position%2Cid&page%5Bsize%5D=25&page%5Bnumber%5D=1&page%5Btotal%5D=true&fields=name%2Cstage%2Cposition'
  */
-export function laneQuery(board: BoardMembers, lane: string, page = 1): URLSearchParams {
+export function laneQuery(
+  board: BoardMembers,
+  lane: string,
+  page = 1,
+  serverMax: number = DEFAULT_MAX_PAGE_SIZE,
+): URLSearchParams {
   if (!board.lanes.some((candidate) => candidate.value === lane))
     throw new RangeError(`"${lane}" is not a lane of this board.`)
-  assertPage(board, page)
+  assertPage(board, page, serverMax)
   const query = new URLSearchParams()
   query.set(`filter[${board.groupBy}][eq]`, lane)
   query.set('sort', board.sort.join(','))
-  query.set('page[size]', String(board.pageSize))
+  query.set('page[size]', String(effectivePageSize(board.pageSize, serverMax)))
   query.set('page[number]', String(page))
   query.set('page[total]', 'true')
   query.set(
@@ -85,12 +119,13 @@ export function rangeQueries(
   calendar: CalendarMembers,
   range: CalendarRange,
   page = 1,
+  serverMax: number = DEFAULT_MAX_PAGE_SIZE,
 ): URLSearchParams[] {
-  assertPage(calendar, page)
+  assertPage(calendar, page, serverMax)
   const base = (): URLSearchParams => {
     const query = new URLSearchParams()
     query.set('sort', `${calendar.start},${calendar.primaryKey}`)
-    query.set('page[size]', String(calendar.pageSize))
+    query.set('page[size]', String(effectivePageSize(calendar.pageSize, serverMax)))
     query.set('page[number]', String(page))
     query.set(
       'fields',

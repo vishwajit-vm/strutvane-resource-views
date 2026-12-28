@@ -1,21 +1,21 @@
 # strutvane-resource-views
 
-> **Status: 0.1 in development** (branch `feat/resource-views-0.1`, not on npm yet). Design: hub [RFC-0037](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0037-resource-views.md) (draft).
+> **Status: 0.1 in development** (branch `feat/resource-views-0.1`, not on npm yet). Design: hub [RFC-0037](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0037-resource-views.md) (accepted). Released only once `@strutvane/framework` 0.6 is on npm, with or after the `@strutvane/ui` release that draws the two screen types.
 
 **Kanban boards and calendars** over any model of a [Strutvane](https://github.com/vishwajit-vm/strutvane) app, in the spirit of Filament's Flowforge and FullCalendar plugins. Every card and every drag goes through the model's own CRUD API, so its policy, validation and tenancy decide; this package adds no endpoint of its own.
 
 | | |
 |---|---|
 | Package | `@strutvane/resource-views` |
-| Needs | `@strutvane/framework` `^0.5.0` (peer); a renderer for the `resource-board` and `resource-calendar` screen types (`@strutvane/ui`, follow-up work) |
+| Needs | `@strutvane/framework` `>=0.6.0 <0.7.0` (peer: its model catalog decides who sees a screen); the `@strutvane/ui` release that draws `resource-board` and `resource-calendar` screens (hub#102, not released yet: until then the screens are served but not drawn) |
 | License | MIT |
 
 ## What you get
 
-- **Boards:** one lane per value of an `enum` column. Drag a card to another lane to change the value; with an integer or double `position` column, drag to reorder inside a lane. Each lane loads its own pages.
+- **Boards:** one lane per value of an `enum` column. Drag a card to another lane to change the value; with a `double` (recommended) or integer `position` column, drag to reorder inside a lane. Each lane loads its own pages. Rows whose enum column is `NULL` are not on the board, and no drag sets `NULL`.
 - **Calendars:** month and week views over a `date` or `timestamp` column, with an optional end column. Drag an event to reschedule it; the duration and the wall-clock time are kept.
 - **No bypass:** lanes and ranges are list requests to the resource's API (`GET /api/<resource>?filter…`), and a drag is a `PATCH /api/<resource>/<id>` with only the view's own columns. The resource's policy, `fillable` list, form request and tenant scope apply to every request.
-- **Optimistic, with rollback:** a drag shows at once and snaps back with the server's reason if the server refuses it.
+- **Optimistic, with rollback:** a drag shows at once and snaps back with the server's reason if the server refuses it. A throttled drag (429) snaps back and can be retried after the server's `Retry-After`. A reorder changes at most 20 rows; a fuller lane must be renumbered first.
 - **Keyboard drag and drop** (WCAG 2.1.1, 4.1.3): Space or Enter lifts, the arrows move, Space or Enter drops, Escape cancels; every step is announced in a live region.
 - **No look of its own:** screens are data in the framework manifest; the renderer draws them with the app's design tokens (Crisp, Vivid or Strata).
 
@@ -40,17 +40,23 @@ export const views: readonly ResourceView[] = [
 
 The columns a drag changes must be in the model's `fillable` list. Columns named like a privilege (`starts_at`, `*_by`, `is_*`, `owner_id`) must also be in `allowSensitive`, as for any API write.
 
+The views have one source: the installer's provider passes them as `createResourceViewsProvider({ views })`, which binds `ResourceViewsToken`. Bind the token yourself or pass `views`, never both: giving both stops the boot (`resource_views_duplicate_source`).
+
+**Indexes** keep big tables fast: `(stage, position, id)` for a board and `(starts_at)` for a calendar, in a migration of your own.
+
 ## Who sees what
 
-- A view's screen is shown to users with the model's `<model>.viewAny` permission (`deal.viewAny`), or the `permission` you give the view.
+- A view's screen is shown to users who hold the model's `<model>.viewAny` permission (`deal.viewAny`) **and** whom the model's own policy lets list it (its `viewAny`, read through the framework's model catalog). Both must hold, so a screen never names a resource the API would refuse to list.
+- A view with its own `permission` needs that permission in addition to the policy check: it can only narrow who sees the screen. The app logs `resource_views.custom_permission` (info) once.
 - Each card is a row the resource's policy lets the user see; a lane's count counts only those rows.
-- A view with its own `permission` is shown to holders of that permission even if they may not list the model: they see its column names and lane values (never rows). The app logs `resource_views.custom_permission` as a reminder.
-- Keep a view's columns to fields every viewer may read: if the policy's `readableFields` hides one of them from someone, that person's lanes answer 422 (closed, nothing leaks).
+- Keep a view's columns to fields every viewer may read: if the policy's `readableFields` hides one of them from someone, the renderer shows "not available" to that person instead of requesting it (closed, nothing leaks).
 - A drag the policy refuses (403), a value the validation refuses (422) or a row that is gone or in another tenant (404) snaps back with the reason.
 
 ## Checked at boot
 
-Views are checked against the model when the app starts: the grouping column must be a fillable enum the API can filter, the position a fillable, sortable number, the calendar columns sortable dates or timestamps of one kind, and no view may use a hidden column or the tenant column. A view that doesn't fit is switched off and logged (`resource_views.view_invalid`, with its file and line); the app and every other view keep working.
+Views are checked against the model when the app starts: the grouping column must be a fillable enum the API can filter, the position a fillable, sortable number, the calendar columns sortable dates or timestamps of one kind, and no view may use a hidden column or the tenant column. A view that doesn't fit is switched off and logged through the framework logger (`resource_views.view_invalid`, with its file and line; locally the console channel shows it); the app and every other view keep working. The same happens when the model catalog has no usable class for the view's table.
+
+Lane labels are catalog texts: translate `resource-views.view.<name>.lane.<value>` in your own catalog (a value that can't be a key segment, such as one with a space, uses `lane.-<index>`).
 
 ## Settings (`config/resource-views.ts`)
 
@@ -66,6 +72,8 @@ No `.env` keys, no migrations, no routes.
 ## For renderers
 
 `@strutvane/resource-views/client` holds the reference behaviour of both screen types, framework-free: the list queries, position planning, optimistic state with rollback, move bodies that refuse other columns, response outcomes, the keyboard state machines and the calendar arithmetic. The screen members are documented in RFC-0037 §4.3.
+
+`@strutvane/resource-views/vectors/client.json` holds the same behaviour as JSON test vectors (move plans, list queries, calendar grids, reschedules, response outcomes, `Retry-After`, refused move bodies), so a renderer that can't import this package, like `@strutvane/ui`, runs them in its own tests.
 
 ## Development
 
