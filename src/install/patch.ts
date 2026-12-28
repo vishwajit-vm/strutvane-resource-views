@@ -47,9 +47,31 @@ function addImport(source: string, line: string): string {
   return `${source.slice(0, at)}${line}\n${source.slice(at)}`
 }
 
-/** Remove an exact import line (with its newline). */
+/** `text` as a literal inside a regular expression. */
+function literal(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+}
+
+/** Remove an exact import line with its line ending (LF or CRLF). */
 function removeImport(source: string, line: string): string {
-  return source.replace(`${line}\n`, '')
+  return source.replace(new RegExp(`^${literal(line)}\\r?\\n`, 'm'), '')
+}
+
+/** Does `source` use `name` as a whole identifier anywhere? */
+function usesIdentifier(source: string, name: string): boolean {
+  return new RegExp(`(?<![\\w$])${literal(name)}(?![\\w$])`).test(source)
+}
+
+/**
+ * Run `edit` on the LF form of a file whose every line ends in CRLF (a Windows checkout with
+ * `core.autocrlf`), and give CRLF back, so add and remove round-trip byte for byte there too. A
+ * file with mixed endings is edited as it is.
+ */
+function withLf<T extends string | undefined>(source: string, edit: (lf: string) => T): T {
+  const crlf = source.includes('\r\n') && !/(?:^|[^\r])\n/.test(source)
+  if (!crlf) return edit(source)
+  const out = edit(source.replace(/\r\n/g, '\n'))
+  return (out === undefined ? out : out.replace(/\n/g, '\r\n')) as T
 }
 
 /**
@@ -72,19 +94,25 @@ function appendItem(body: string, item: string): string {
   return trimmed.endsWith(',') ? `${trimmed} ${item},${tail}` : `${trimmed}, ${item}${tail}`
 }
 
-/** Remove exactly what {@link appendItem} added (tried from its most to least specific form). */
-function dropItem(body: string, item: string): string {
-  const end = '(?![\\w$])'
+/**
+ * Remove exactly what {@link appendItem} added (tried from its most to least specific form). The
+ * item must stand alone in the list: followed by a comma, a line break or the end of the list,
+ * never by `.`, `(` or `:` (a developer's `item.withDebug(true)` is not ours to splice away).
+ * `undefined` when the item is in the list in a shape that can't be removed safely.
+ */
+function dropItem(body: string, item: string): string | undefined {
+  const name = literal(item)
   for (const pattern of [
-    `\\n[ \\t]*${item}${end},`,
-    `,\\n[ \\t]*${item}${end}`,
-    `, ${item}${end}`,
-    ` ${item}${end},`,
+    `\\n[ \\t]*${name},`,
+    `,\\n[ \\t]*${name}(?=[ \\t]*(?:\\n|$))`,
+    `, ${name}(?=[ \\t]*(?:,|\\n|$))`,
+    ` ${name},`,
   ]) {
     const re = new RegExp(pattern)
     if (re.test(body)) return body.replace(re, '')
   }
-  return body.trim() === item ? body.replace(item, '') : body
+  if (body.trim() === item) return body.replace(item, '')
+  return usesIdentifier(body, item) ? undefined : body
 }
 
 /**
@@ -115,56 +143,97 @@ function imports(source: string, specifier: string): boolean {
 }
 
 /**
+ * Add `item` to the single list `pattern` finds, with its import. The same source when the
+ * specifier is already imported; `undefined` when there isn't exactly one list, or when the name
+ * is already bound to something else (a second import would not compile).
+ */
+function addTo(
+  source: string,
+  pattern: RegExp,
+  item: string,
+  specifier: string,
+  importLine: string,
+): string | undefined {
+  return withLf(source, (lf) => {
+    if (imports(lf, specifier)) return lf
+    if (usesIdentifier(lf, item)) return undefined
+    const edited = editBody(lf, pattern, (body) => appendItem(body, item))
+    return edited === undefined ? undefined : addImport(edited, importLine)
+  })
+}
+
+/**
+ * Undo {@link addTo}: drop the item and its import. The same source when our import isn't there;
+ * `undefined` when the item is used in a way that can't be removed safely (then nothing changes,
+ * and the caller tells the developer what to remove).
+ */
+function removeFrom(
+  source: string,
+  pattern: RegExp,
+  item: string,
+  importLine: string,
+): string | undefined {
+  return withLf(source, (lf) => {
+    if (!new RegExp(`^${literal(importLine)}\\r?$`, 'm').test(lf)) return lf
+    let unsafe = false
+    const edited =
+      editBody(lf, pattern, (body) => {
+        const dropped = dropItem(body, item)
+        if (dropped !== undefined) return dropped
+        unsafe = true
+        return body
+      }) ?? lf
+    if (unsafe) return undefined
+    const without = removeImport(edited, importLine)
+    // Still used elsewhere (`providers.push(item)`): removing the import would break the file.
+    return usesIdentifier(without, item) ? undefined : without
+  })
+}
+
+/**
  * Register the resource-views provider in `bootstrap/providers.ts`.
  *
  * @returns the edited source, the same source when it is already registered, or `undefined` when
- *   the file doesn't have exactly one `const providers = [ … ]` array
+ *   the file doesn't have exactly one `const providers = [ … ]` array or already binds the name
  *
  * @example
  * addProvider("const providers = [AppServiceProvider]\n")
  */
 export function addProvider(source: string): string | undefined {
-  if (imports(source, PROVIDER_SPECIFIER)) return source
-  const edited = editBody(source, PROVIDERS_ARRAY, (body) => appendItem(body, PROVIDER_LOCAL))
-  return edited === undefined ? undefined : addImport(edited, PROVIDER_IMPORT)
+  return addTo(source, PROVIDERS_ARRAY, PROVIDER_LOCAL, PROVIDER_SPECIFIER, PROVIDER_IMPORT)
 }
 
 /**
- * Undo {@link addProvider}. A file without the resource-views provider is returned unchanged.
+ * Undo {@link addProvider}. A file without the resource-views provider is returned unchanged;
+ * `undefined` when the provider is used in a shape the uninstaller must not guess at.
  *
  * @example
  * removeProvider(addProvider(source) ?? source) === source
  */
-export function removeProvider(source: string): string {
-  if (!source.includes(PROVIDER_IMPORT)) return source
-  const edited =
-    editBody(source, PROVIDERS_ARRAY, (body) => dropItem(body, PROVIDER_LOCAL)) ?? source
-  return removeImport(edited, PROVIDER_IMPORT)
+export function removeProvider(source: string): string | undefined {
+  return removeFrom(source, PROVIDERS_ARRAY, PROVIDER_LOCAL, PROVIDER_IMPORT)
 }
 
 /**
  * List `config/resource-views.ts` in `config/index.ts` under the `resourceViews` key.
  *
  * @returns the edited source, the same source when it is already listed, or `undefined` when the
- *   file doesn't have exactly one `export default { … }` object
+ *   file doesn't have exactly one `export default { … }` object or already binds the name
  *
  * @example
  * addConfigKey("export default { app, logging } satisfies ConfigFiles\n")
  */
 export function addConfigKey(source: string): string | undefined {
-  if (imports(source, CONFIG_SPECIFIER)) return source
-  const edited = editBody(source, DEFAULT_OBJECT, (body) => appendItem(body, CONFIG_LOCAL))
-  return edited === undefined ? undefined : addImport(edited, CONFIG_IMPORT)
+  return addTo(source, DEFAULT_OBJECT, CONFIG_LOCAL, CONFIG_SPECIFIER, CONFIG_IMPORT)
 }
 
 /**
- * Undo {@link addConfigKey}. A file without the key is returned unchanged.
+ * Undo {@link addConfigKey}. A file without the key is returned unchanged; `undefined` when the
+ * key is used in a shape the uninstaller must not guess at.
  *
  * @example
  * removeConfigKey(addConfigKey(source) ?? source) === source
  */
-export function removeConfigKey(source: string): string {
-  if (!source.includes(CONFIG_IMPORT)) return source
-  const edited = editBody(source, DEFAULT_OBJECT, (body) => dropItem(body, CONFIG_LOCAL)) ?? source
-  return removeImport(edited, CONFIG_IMPORT)
+export function removeConfigKey(source: string): string | undefined {
+  return removeFrom(source, DEFAULT_OBJECT, CONFIG_LOCAL, CONFIG_IMPORT)
 }

@@ -26,6 +26,15 @@ interface PendingBoardMove {
   readonly shifted: readonly Card[]
 }
 
+/**
+ * An empty record without a prototype. Lane values and ids are data (an enum may well hold
+ * `constructor` or `__proto__`): on a plain `{}` such a key would hit the prototype instead of an
+ * own entry.
+ */
+function record<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>
+}
+
 /** A board's cards per lane value, plus the moves still waiting for the server. */
 export interface BoardState {
   readonly lanes: Readonly<Record<string, readonly Card[]>>
@@ -90,12 +99,12 @@ export function applyBoardMove(state: BoardState, move: BoardMove): BoardState {
   if (isPending(state, move.id)) throw new Error(`Card ${key} already has a move in flight.`)
   const from = findCard(state, move.id)
   if (from === undefined) throw new Error(`Card ${key} is not on the board.`)
-  const lanes: Record<string, Card[]> = {}
+  const lanes = record<Card[]>()
   for (const [lane, cards] of Object.entries(state.lanes)) lanes[lane] = [...cards]
   const source = lanes[from.lane] ?? []
   const [card] = source.splice(from.index, 1)
   if (card === undefined) throw new Error(`Card ${key} is not on the board.`)
-  const target = lanes[move.toLane]
+  const target = Object.hasOwn(lanes, move.toLane) ? lanes[move.toLane] : undefined
   if (target === undefined) throw new Error(`"${move.toLane}" is not a lane of this board.`)
   const positionOf = new Map(
     (move.updates ?? []).map((update) => [String(update.id), update.position]),
@@ -122,7 +131,7 @@ export function applyBoardMove(state: BoardState, move: BoardMove): BoardState {
 }
 
 function withoutPending<T>(pending: Readonly<Record<string, T>>, key: string): Record<string, T> {
-  const rest: Record<string, T> = {}
+  const rest = record<T>()
   for (const [other, value] of Object.entries(pending)) if (other !== key) rest[other] = value
   return rest
 }
@@ -144,7 +153,7 @@ export function confirmBoardMove(
   if (serverRow === undefined) return { lanes: state.lanes, pending }
   const at = findCard(state, id)
   if (at === undefined) return { lanes: state.lanes, pending }
-  const lane = [...(state.lanes[at.lane] ?? [])]
+  const lane = [...(Object.hasOwn(state.lanes, at.lane) ? (state.lanes[at.lane] ?? []) : [])]
   const card = lane[at.index]
   if (card !== undefined) lane[at.index] = withRow(card, serverRow)
   return { lanes: { ...state.lanes, [at.lane]: lane }, pending }
@@ -161,7 +170,7 @@ export function rollbackBoardMove(state: BoardState, id: CardId): BoardState {
   const key = String(id)
   const move = state.pending[key]
   if (move === undefined || !Object.hasOwn(state.pending, key)) return state
-  const lanes: Record<string, Card[]> = {}
+  const lanes = record<Card[]>()
   for (const [lane, cards] of Object.entries(state.lanes))
     lanes[lane] = cards
       .filter((card) => String(card.id) !== key)
@@ -180,7 +189,7 @@ export function rollbackBoardMove(state: BoardState, id: CardId): BoardState {
  */
 export function removeCard(state: BoardState, id: CardId): BoardState {
   const key = String(id)
-  const lanes: Record<string, readonly Card[]> = {}
+  const lanes = record<readonly Card[]>()
   for (const [lane, cards] of Object.entries(state.lanes))
     lanes[lane] = cards.filter((card) => String(card.id) !== key)
   return { lanes, pending: withoutPending(state.pending, key) }

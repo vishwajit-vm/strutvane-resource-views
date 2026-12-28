@@ -314,6 +314,11 @@ export interface ViewsAppOptions {
   readonly settings?: Readonly<Record<string, unknown>> | null
   /** The PermissionProvider's grants; `null`: no provider bound. Default: everything. */
   readonly granted?: readonly string[] | null
+  /**
+   * PGlite only: after migrating, run as a NOSUPERUSER NOBYPASSRLS role, so PostgreSQL's
+   * row-level-security policies apply (the default PGlite user is a superuser, which bypasses them).
+   */
+  readonly runtimeRole?: boolean
   /** Extra providers (after the views provider). */
   readonly providers?: readonly Provider[]
 }
@@ -349,6 +354,18 @@ export async function viewsApp(options: ViewsAppOptions = {}): Promise<ViewsApp>
       : new Connection(pgliteDriver(await PGlite.create()))
   cleanups.push(() => connection.close())
   await runMigrations(connection, replay)
+  if (options.runtimeRole === true && engine === 'pglite')
+    await runWithoutTenant('test setup', async () => {
+      await connection.run(sql`CREATE ROLE app_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS`)
+      await connection.run(sql`GRANT USAGE ON SCHEMA public TO app_runtime`)
+      await connection.run(
+        sql`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_runtime`,
+      )
+      await connection.run(
+        sql`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_runtime`,
+      )
+      await connection.run(sql`SET ROLE app_runtime`)
+    })
   registerSchema({
     version: 1,
     tables: Object.fromEntries(replay.state.tables.map((table) => [table.name, table])),
@@ -372,6 +389,17 @@ export async function viewsApp(options: ViewsAppOptions = {}): Promise<ViewsApp>
       registry.register(Visit, ownedPolicy())
       registry.register(Holiday, openPolicy)
       registry.register(SiteVisit, openPolicy)
+    }
+  }
+  const asRuntime = options.runtimeRole === true && engine === 'pglite'
+  /** Test setup and inspection run as the owner: RLS would hide or refuse other tenants' rows. */
+  const asOwner = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (!asRuntime) return work()
+    await connection.run(sql`RESET ROLE`)
+    try {
+      return await work()
+    } finally {
+      await connection.run(sql`SET ROLE app_runtime`)
     }
   }
   const settings = options.settings ?? null
@@ -435,30 +463,34 @@ export async function viewsApp(options: ViewsAppOptions = {}): Promise<ViewsApp>
       }
     },
     async insert(table, rows) {
-      await runWithoutTenant('test setup', async () => {
-        for (const row of rows) {
-          const columns = Object.keys(row)
-          const names = sql.join(
-            columns.map((name) => sql.id(name)),
-            ', ',
-          )
-          const values = sql.join(
-            columns.map((name) => sql`${row[name] ?? null}`),
-            ', ',
-          )
-          await connection.run(
-            unsafeRaw(
-              'test setup',
-              sql`INSERT INTO ${sql.id(table)} (${names}) VALUES (${values})`,
-            ),
-          )
-        }
-      })
+      await runWithoutTenant('test setup', () =>
+        asOwner(async () => {
+          for (const row of rows) {
+            const columns = Object.keys(row)
+            const names = sql.join(
+              columns.map((name) => sql.id(name)),
+              ', ',
+            )
+            const values = sql.join(
+              columns.map((name) => sql`${row[name] ?? null}`),
+              ', ',
+            )
+            await connection.run(
+              unsafeRaw(
+                'test setup',
+                sql`INSERT INTO ${sql.id(table)} (${names}) VALUES (${values})`,
+              ),
+            )
+          }
+        }),
+      )
     },
     async rows(table) {
       const result = await runWithoutTenant('test inspection', () =>
-        connection.run(
-          unsafeRaw('test inspection', sql`SELECT * FROM ${sql.id(table)} ORDER BY "id"`),
+        asOwner(() =>
+          connection.run(
+            unsafeRaw('test inspection', sql`SELECT * FROM ${sql.id(table)} ORDER BY "id"`),
+          ),
         ),
       )
       return result.rows.map((row) => ({ ...row }))

@@ -28,6 +28,7 @@ export {
   formatMessage,
   type MessageCatalog,
   type MessageParams,
+  plainText,
   RESOURCE_VIEWS_MESSAGES_EN,
 } from '../shared/messages.ts'
 export {

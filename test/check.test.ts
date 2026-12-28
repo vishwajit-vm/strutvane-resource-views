@@ -4,9 +4,10 @@
  * carries exactly the members a renderer needs.
  */
 import { Model, type ModelClass } from '@strutvane/framework/database'
+import fc from 'fast-check'
 import { beforeAll, describe, expect, test } from 'vitest'
 import { checkView, laneLabel } from '../src/check.ts'
-import { defineBoard, defineCalendar } from '../src/define.ts'
+import { defineBoard, defineCalendar, isInertLabel } from '../src/define.ts'
 import { ResourceViewsDefinitionError } from '../src/errors.ts'
 import { asModel, metadataOf, permissionTypeOf } from '../src/model.ts'
 import { Holiday, LockedTask, SiteVisit, Task, useTestSchema, Visit } from './support/app.ts'
@@ -111,6 +112,36 @@ describe('boards', () => {
     refused(defineBoard({ ...board, model: fake }), /can't be served as a lane name/)
   })
 
+  test('a humanized lane label that comes out address-like falls back to the value', () => {
+    const fake = fakeModel({
+      status: { kind: 'enum', options: ['_https:x', '-//cdn', 'in_review'], fillable: true },
+    })
+    expect(checkView(defineBoard({ ...board, model: fake })).members).toMatchObject({
+      lanes: [
+        { value: '_https:x', label: '_https:x' },
+        { value: '-//cdn', label: '-//cdn' },
+        { value: 'in_review', label: 'In review' },
+      ],
+    })
+  })
+
+  test('property: every served lane label is inert text', () => {
+    fc.assert(
+      fc.property(
+        fc
+          .array(fc.string({ minLength: 1, maxLength: 64 }), { minLength: 1, maxLength: 5 })
+          .map((values) => [...new Set(values)])
+          .filter((values) => values.every((value) => isInertLabel(value))),
+        (values) => {
+          const fake = fakeModel({ status: { kind: 'enum', options: values, fillable: true } })
+          const { members } = checkView(defineBoard({ ...board, model: fake }))
+          if (!('lanes' in members)) throw new Error('not a board')
+          for (const lane of members.lanes) expect(isInertLabel(lane.label), lane.label).toBe(true)
+        },
+      ),
+    )
+  })
+
   test('a column the API cannot filter or sort is refused', () => {
     const noEq = fakeModel({
       status: { kind: 'enum', options: ['a'], fillable: true, filterOperators: [] },
@@ -188,6 +219,29 @@ describe('models and permissions', () => {
     const options = { fillable: ['title'] } as const
     const Ghost: ModelClass<'tasks', typeof options> = Model('ghosts' as 'tasks', options)
     expect(() => metadataOf(Ghost)).toThrow(/Run node strut migrate/)
+  })
+
+  test('the resource catalog must confirm a derived permission; a custom one is flagged', () => {
+    const view = defineBoard(board)
+    expect(checkView(view, { describe: () => ({ table: 'tasks' }) })).toMatchObject({
+      permission: 'task.viewAny',
+      customPermission: false,
+    })
+    expect(() => checkView(view, { describe: () => undefined })).toThrow(
+      /permission name for tasks could not be derived \(got "task"\)/,
+    )
+    expect(() => checkView(view, { describe: () => ({ table: 'other' }) })).toThrow(
+      ResourceViewsDefinitionError,
+    )
+    // A permission of the app's own choosing isn't derived: no catalog check, but flagged.
+    const custom = defineBoard({ ...board, permission: 'boards.view' })
+    expect(checkView(custom, { describe: () => undefined })).toMatchObject({
+      permission: 'boards.view',
+      customPermission: true,
+    })
+    expect(checkView(defineBoard({ ...board, permission: 'task.viewAny' })).customPermission).toBe(
+      false,
+    )
   })
 
   test('the permission type follows the CRUD API: camelCase of the singular table name', () => {

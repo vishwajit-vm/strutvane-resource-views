@@ -10,6 +10,7 @@
  * @module
  */
 import type { BoardMembers, CalendarMembers } from '../shared/contract.ts'
+import { plainText } from '../shared/messages.ts'
 
 /** A JSON body of a move. */
 export type MoveBody = Readonly<Record<string, string | number | null>>
@@ -138,13 +139,10 @@ export function moveOutcome(status: number | 'network'): MoveOutcome {
   return 'reject'
 }
 
-/** Longest reason shown, in code points. */
-const REASON_CAP = 300
-
 /**
  * The reason to show for a refused move, from an RFC 9457 problem body: its first issue's
- * message, else its `detail`, else its `title`. Control and bidirectional characters are removed
- * and the text is capped, because a renderer shows it as text in a live region. `null` when the
+ * message, else its `detail`, else its `title`, as {@link plainText} (control and bidirectional
+ * characters removed, capped), because a renderer shows it in a live region. `null` when the
  * body has no usable text (show `resource-views.client.failed_generic` instead).
  *
  * @example
@@ -161,21 +159,8 @@ export function problemReason(body: unknown): string | null {
   ]
   for (const candidate of candidates) {
     if (typeof candidate !== 'string') continue
-    const clean = [...candidate]
-      .filter((char) => {
-        const code = char.codePointAt(0) ?? 0
-        return !(
-          code < 0x20 ||
-          (code >= 0x7f && code <= 0x9f) ||
-          (code >= 0x202a && code <= 0x202e) ||
-          (code >= 0x2066 && code <= 0x2069)
-        )
-      })
-      .join('')
-      .trim()
-    if (clean === '') continue
-    const chars = [...clean]
-    return chars.length <= REASON_CAP ? clean : `${chars.slice(0, REASON_CAP - 1).join('')}…`
+    const clean = plainText(candidate)
+    if (clean !== '') return clean
   }
   return null
 }

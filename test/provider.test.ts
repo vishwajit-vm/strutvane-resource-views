@@ -86,6 +86,22 @@ describe('provider', () => {
     expect(String(report?.fields?.['source'])).toMatch(/provider\.test\.ts:\d+$/)
   })
 
+  test('a view with its own permission is served under it, with a warning', async () => {
+    const custom = defineBoard({
+      name: 'custom',
+      label: 'Custom',
+      model: Task,
+      groupBy: 'status',
+      permission: 'boards.view',
+    })
+    const t = await viewsApp({ views: [custom], granted: ['boards.view'] })
+    expect((await screens(t)).map((screen) => screen['id'])).toEqual(['resource-views.custom'])
+    const warning = t.logger.entries.find(
+      (entry) => entry.message === 'resource_views.custom_permission',
+    )
+    expect(warning?.fields).toMatchObject({ view: 'custom', permission: 'boards.view' })
+  })
+
   test('two views with one name are both switched off, reported once', async () => {
     const again = defineBoard({ name: 'tasks', label: 'Again', model: Task, groupBy: 'status' })
     const t = await viewsApp({ views: [tasks, again, holidays] })

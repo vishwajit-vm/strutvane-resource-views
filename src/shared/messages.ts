@@ -57,10 +57,39 @@ export const RESOURCE_VIEWS_MESSAGES_EN: MessageCatalog = Object.freeze({
 /** Values a placeholder accepts. */
 export type MessageParams = Readonly<Record<string, string | number>>
 
+/** Longest text {@link plainText} keeps by default, in code points. */
+const PLAIN_TEXT_CAP = 300
+
 /**
- * The text of `key` in `catalog` with its placeholders filled. An unknown key returns the key
- * itself (a visible, searchable bug rather than an empty string); a missing parameter stays
- * `{name}`.
+ * `text` without control characters (C0, DEL, C1) or bidirectional controls, trimmed and capped
+ * at `cap` code points (an ellipsis marks a cut). Row data and server text go into live regions
+ * and notices: a bidi override could make "Moved Deal" read as something else.
+ *
+ * @example
+ * plainText('a\u202Eb\u0007c') // 'abc'
+ */
+export function plainText(text: string, cap: number = PLAIN_TEXT_CAP): string {
+  const clean = [...text]
+    .filter((char) => {
+      const code = char.codePointAt(0) ?? 0
+      return !(
+        code < 0x20 ||
+        (code >= 0x7f && code <= 0x9f) ||
+        (code >= 0x202a && code <= 0x202e) ||
+        (code >= 0x2066 && code <= 0x2069)
+      )
+    })
+    .join('')
+    .trim()
+  const chars = [...clean]
+  return chars.length <= cap ? clean : `${chars.slice(0, Math.max(cap - 1, 0)).join('')}…`
+}
+
+/**
+ * The text of `key` in `catalog` with its placeholders filled. Parameter values are passed
+ * through {@link plainText}, because they carry row data (a card's title). An unknown key returns
+ * the key itself (a visible, searchable bug rather than an empty string); a missing parameter
+ * stays `{name}`.
  *
  * @example
  * formatMessage(RESOURCE_VIEWS_MESSAGES_EN, 'resource-views.client.lane_count', { count: 3 }) // '3 cards'
@@ -73,6 +102,6 @@ export function formatMessage(
   const text = Object.hasOwn(catalog, key) ? catalog[key] : undefined
   if (text === undefined) return key
   return text.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (whole, name: string) =>
-    Object.hasOwn(params, name) ? String(params[name]) : whole,
+    Object.hasOwn(params, name) ? plainText(String(params[name])) : whole,
   )
 }

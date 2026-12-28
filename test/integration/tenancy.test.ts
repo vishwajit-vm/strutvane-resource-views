@@ -1,9 +1,11 @@
 /**
  * Tenant isolation through the views (RFC-0037 §7): with tenancy on, a board's lanes show only
  * the request tenant's rows, a move on another tenant's row is a 404 (it doesn't exist for the
- * caller), and the screen never exposes the tenant column. On PGlite this also runs the
- * framework's row-level-security policies.
+ * caller), and the screen never exposes the tenant column. On PGlite the app runs as a
+ * NOSUPERUSER NOBYPASSRLS role, so PostgreSQL's row-level-security policies apply as well as the
+ * ORM's tenant scope (asserted below: the default PGlite user is a superuser and bypasses RLS).
  */
+import { runWithoutTenant, sql, unsafeRaw } from '@strutvane/framework/database'
 import { describe, expect, test } from 'vitest'
 import { laneQuery } from '../../src/client/query.ts'
 import { defineBoard } from '../../src/define.ts'
@@ -20,7 +22,18 @@ const board = defineBoard({
 
 describe.each(ENGINES)('tenancy on %s', (engine) => {
   test('lanes and moves stay inside the request tenant', async () => {
-    const t = await viewsApp({ engine, tenancy: true, views: [board] })
+    const t = await viewsApp({ engine, tenancy: true, views: [board], runtimeRole: true })
+    if (engine === 'pglite') {
+      const [role] = await runWithoutTenant('test inspection', () =>
+        t.connection.run(
+          unsafeRaw(
+            'test inspection',
+            sql`SELECT rolsuper, rolbypassrls, (SELECT relrowsecurity FROM pg_class WHERE relname = 'tasks') AS rls FROM pg_roles WHERE rolname = current_user`,
+          ),
+        ),
+      ).then((result) => result.rows)
+      expect(role).toEqual({ rolsuper: false, rolbypassrls: false, rls: true })
+    }
     await t.insert('tasks', [
       { title: 'a-1', status: 'todo', position: 1, owner_id: '1', tenant_id: TENANT_A },
       { title: 'b-1', status: 'todo', position: 1, owner_id: '1', tenant_id: TENANT_B },

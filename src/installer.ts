@@ -172,11 +172,30 @@ async function unregisterProvider(ctx: DevkitInstallContext): Promise<void> {
   const source = await readIfExists(ctx, INSTALL_PATHS.providers)
   if (source !== undefined) {
     const edited = removeProvider(source)
+    if (edited === undefined) {
+      ctx.log.warn(
+        `${INSTALL_PATHS.providers} uses ${PROVIDER_LOCAL} in a way the uninstaller can't undo safely, so it was not changed. Remove the line import ${PROVIDER_LOCAL} from '${PROVIDER_SPECIFIER}' and every use of ${PROVIDER_LOCAL} yourself.`,
+      )
+      return
+    }
     if (edited !== source) await ctx.fs.write(INSTALL_PATHS.providers, edited, { overwrite: true })
     return
   }
   if (await ctx.fs.exists(INSTALL_PATHS.legacyConfig))
     await ctx.config.unregisterProvider(`./${INSTALL_PATHS.provider}`)
+}
+
+async function unregisterConfig(ctx: DevkitInstallContext): Promise<void> {
+  const index = await readIfExists(ctx, INSTALL_PATHS.configIndex)
+  if (index === undefined) return
+  const edited = removeConfigKey(index)
+  if (edited === undefined) {
+    ctx.log.warn(
+      `${INSTALL_PATHS.configIndex} uses ${CONFIG_LOCAL} in a way the uninstaller can't undo safely, so it was not changed. Remove the line import ${CONFIG_LOCAL} from '${CONFIG_SPECIFIER}' and ${CONFIG_LOCAL} in the exported object yourself.`,
+    )
+    return
+  }
+  if (edited !== index) await ctx.fs.write(INSTALL_PATHS.configIndex, edited, { overwrite: true })
 }
 
 /** Line endings don't make a file "changed": a Windows checkout may have turned LF into CRLF. */
@@ -187,22 +206,48 @@ const sameText = (a: string, b: string): boolean =>
 const IMPORTS_PACKAGE = /from\s+['"]@strutvane\/resource-views(?:\/[^'"]*)?['"]/
 
 /**
- * Delete the files install wrote while they are exactly as written, and name every kept file that
- * still imports this package: once it is uninstalled those no longer compile, and only the
- * developer can say whether their work in them should go.
+ * The app file that still imports `path` after the patches were undone, if any. An owned file is
+ * never deleted while something imports it: that would leave the app unable to compile or boot.
+ */
+async function importerOf(ctx: DevkitInstallContext, path: string): Promise<string | undefined> {
+  const importers: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
+    [INSTALL_PATHS.config]: [[INSTALL_PATHS.configIndex, 'resource-views.ts']],
+    [INSTALL_PATHS.provider]: [
+      [INSTALL_PATHS.providers, 'resource-views.provider'],
+      [INSTALL_PATHS.legacyConfig, 'resource-views.provider'],
+    ],
+    [INSTALL_PATHS.views]: [[INSTALL_PATHS.provider, '../views/index']],
+  }
+  for (const [file, needle] of importers[path] ?? []) {
+    const source = await readIfExists(ctx, file)
+    if (source?.includes(needle) === true) return file
+  }
+  return undefined
+}
+
+/**
+ * Delete the files install wrote while they are exactly as written and nothing imports them, and
+ * name every kept file that still imports this package: once it is uninstalled those no longer
+ * compile, and only the developer can say whether their work in them should go. The provider goes
+ * before the views file it imports, so an unchanged pair is removed together.
  */
 async function removeInstalledFiles(ctx: DevkitInstallContext): Promise<void> {
   const owned: readonly (readonly [string, string])[] = [
     [INSTALL_PATHS.config, CONFIG_TEMPLATE],
-    [INSTALL_PATHS.views, VIEWS_TEMPLATE],
     [INSTALL_PATHS.provider, PROVIDER_TEMPLATE],
+    [INSTALL_PATHS.views, VIEWS_TEMPLATE],
   ]
   const kept: string[] = []
   for (const [path, template] of owned) {
     const source = await readIfExists(ctx, path)
     if (source === undefined) continue
-    if (sameText(source, template)) await ctx.fs.remove(path)
-    else kept.push(path)
+    if (!sameText(source, template)) {
+      kept.push(path)
+      continue
+    }
+    const importer = await importerOf(ctx, path)
+    if (importer === undefined) await ctx.fs.remove(path)
+    else ctx.log.warn(`Kept ${path}: ${importer} still imports it. Remove that import first.`)
   }
   const breaking: string[] = []
   for (const path of kept) {
@@ -237,12 +282,7 @@ export const installer: DevkitInstaller = defineInstaller({
   },
   async uninstall(ctx: DevkitInstallContext): Promise<void> {
     await unregisterProvider(ctx)
-    const index = await readIfExists(ctx, INSTALL_PATHS.configIndex)
-    if (index !== undefined) {
-      const edited = removeConfigKey(index)
-      if (edited !== index)
-        await ctx.fs.write(INSTALL_PATHS.configIndex, edited, { overwrite: true })
-    }
+    await unregisterConfig(ctx)
     await removeInstalledFiles(ctx)
   },
 })

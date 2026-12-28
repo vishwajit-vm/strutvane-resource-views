@@ -44,6 +44,8 @@ The columns a drag changes must be in the model's `fillable` list. Columns named
 
 - A view's screen is shown to users with the model's `<model>.viewAny` permission (`deal.viewAny`), or the `permission` you give the view.
 - Each card is a row the resource's policy lets the user see; a lane's count counts only those rows.
+- A view with its own `permission` is shown to holders of that permission even if they may not list the model: they see its column names and lane values (never rows). The app logs `resource_views.custom_permission` as a reminder.
+- Keep a view's columns to fields every viewer may read: if the policy's `readableFields` hides one of them from someone, that person's lanes answer 422 (closed, nothing leaks).
 - A drag the policy refuses (403), a value the validation refuses (422) or a row that is gone or in another tenant (404) snaps back with the reason.
 
 ## Checked at boot

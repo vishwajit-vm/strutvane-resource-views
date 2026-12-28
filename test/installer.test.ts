@@ -187,6 +187,60 @@ describe('installer', () => {
     expect(messages(result, 'warn')).toContain('npm run typecheck fails')
   })
 
+  test('a CRLF checkout round-trips byte for byte and leaves no import to a deleted file', async () => {
+    const root = skeleton()
+    const providers = PROVIDERS.replace(/\n/g, '\r\n')
+    const config = CONFIG_INDEX.replace(/\n/g, '\r\n')
+    writeFileSync(join(root, 'bootstrap', 'providers.ts'), providers)
+    writeFileSync(join(root, 'config', 'index.ts'), config)
+    await runInstaller(installer, { projectRoot: root })
+    expect(read(root, 'bootstrap/providers.ts')).not.toMatch(/[^\r]\n/)
+    // Git turns the installed files into CRLF too.
+    for (const [path, template] of [
+      [INSTALL_PATHS.config, CONFIG_TEMPLATE],
+      [INSTALL_PATHS.views, VIEWS_TEMPLATE],
+      [INSTALL_PATHS.provider, PROVIDER_TEMPLATE],
+    ] as const)
+      writeFileSync(join(root, path), template.replace(/\n/g, '\r\n'))
+    const result = await runInstaller(installer, { projectRoot: root, mode: 'uninstall' })
+    expect(result.committed).toBe(true)
+    expect(read(root, 'bootstrap/providers.ts')).toBe(providers)
+    expect(read(root, 'config/index.ts')).toBe(config)
+    for (const path of [INSTALL_PATHS.config, INSTALL_PATHS.views, INSTALL_PATHS.provider])
+      expect(existsSync(join(root, path)), path).toBe(false)
+  })
+
+  test("uninstall never splices a developer's use of the provider, and keeps the file it imports", async () => {
+    const root = skeleton()
+    await runInstaller(installer, { projectRoot: root })
+    const edited = read(root, 'bootstrap/providers.ts').replace(
+      ', resourceViewsProvider]',
+      ', resourceViewsProvider.withDebug(true)]',
+    )
+    writeFileSync(join(root, 'bootstrap', 'providers.ts'), edited)
+    const result = await runInstaller(installer, { projectRoot: root, mode: 'uninstall' })
+    expect(read(root, 'bootstrap/providers.ts')).toBe(edited)
+    expect(messages(result, 'warn')).toContain("can't undo safely")
+    expect(messages(result, 'warn')).toContain(
+      `Kept ${INSTALL_PATHS.provider}: bootstrap/providers.ts still imports it`,
+    )
+    expect(existsSync(join(root, INSTALL_PATHS.provider))).toBe(true)
+    // The views file the kept provider imports stays too.
+    expect(existsSync(join(root, INSTALL_PATHS.views))).toBe(true)
+  })
+
+  test('a name already bound in the app is never imported twice', async () => {
+    const root = skeleton()
+    const config = CONFIG_INDEX.replace(
+      "import cache from './cache.ts'\n",
+      "import cache from './cache.ts'\nimport resourceViews from './resource-views.js'\n",
+    ).replace('{ app, cache }', '{ app, cache, resourceViews }')
+    writeFileSync(join(root, 'config', 'index.ts'), config)
+    const result = await runInstaller(installer, { projectRoot: root })
+    expect(read(root, 'config/index.ts')).toBe(config)
+    expect(messages(result, 'warn')).toContain('config/index.ts has an unexpected shape')
+  })
+
   test('a dry run writes nothing', async () => {
     const root = skeleton()
     const result = await runInstaller(installer, { projectRoot: root, dryRun: true })
@@ -222,6 +276,28 @@ describe('patch', () => {
     const config = addConfigKey(CONFIG_INDEX) ?? ''
     expect(addConfigKey(config)).toBe(config)
     expect(addConfigKey('export default config\n')).toBeUndefined()
+    // The name is taken by another import: adding ours would not compile.
+    expect(
+      addProvider("import resourceViewsProvider from './other.ts'\nconst providers = [A]\n"),
+    ).toBeUndefined()
+  })
+
+  test('removal refuses shapes it would have to guess at', () => {
+    const added = addProvider("import x from 'x'\nconst providers = [\n  A,\n]\n") ?? ''
+    expect(added).toContain('  resourceViewsProvider,\n]')
+    expect(
+      removeProvider(
+        added.replace('resourceViewsProvider,\n]', 'resourceViewsProvider.withDebug(true),\n]'),
+      ),
+    ).toBeUndefined()
+    expect(removeProvider(`${added}providers.push(resourceViewsProvider)\n`)).toBeUndefined()
+    const config = addConfigKey(CONFIG_INDEX) ?? ''
+    expect(
+      removeConfigKey(config.replace('resourceViews }', 'resourceViews: other }')),
+    ).toBeUndefined()
+    // A mixed-ending file is edited as it is; its import still goes with either ending.
+    const mixed = `import x from 'x'\r\nimport resourceViewsProvider from '../app/providers/resource-views.provider.ts'\r\nconst providers = [A, resourceViewsProvider]\n`
+    expect(removeProvider(mixed)).toBe("import x from 'x'\r\nconst providers = [A]\n")
   })
 
   test('removal restores the original byte for byte, in every list shape', () => {

@@ -46,5 +46,5 @@ It serves **no endpoint**. The provider checks each view against `Model.metadata
 
 ## Boundaries (non-negotiable)
 
-- Connections used: container tokens (`ScreenRegistryToken`, `LoggerToken`, `PermissionProviderToken` (presence only); its own `ResourceViewsToken`), HTTP + manifest (the framework serves the screens), the installer.
+- Connections used: container tokens (`ScreenRegistryToken`, `ResourceCatalogToken`, `LoggerToken`, `PermissionProviderToken` (presence only); its own `ResourceViewsToken`), HTTP + manifest (the framework serves the screens), the installer.
 - Never import another add-on, never copy framework code: missing seams are RFC-0037 §10 gaps.

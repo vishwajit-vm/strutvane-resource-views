@@ -10,6 +10,7 @@
  * - **container token `ScreenRegistryToken`** (mechanism 2): one screen per usable view;
  * - **container token `ResourceViewsToken`** (2): the app's views, when it binds them instead of
  *   passing them to {@link createResourceViewsProvider};
+ * - **`ResourceCatalogToken`** (2) when present: confirms the default permission's resource type;
  * - **`LoggerToken`** (2) when present; **HTTP + manifest** (6): the framework serves the screens.
  *
  * Failure scenarios:
@@ -21,6 +22,10 @@
  *   never take an app down;
  * - **no screen registry** (framework older than 0.5): nothing is registered (debug log);
  * - **no `PermissionProvider` bound:** the framework hides every screen; a warning says why;
+ * - **a view with its own `permission`:** a warning, because its screen (column names, lane
+ *   values) then reaches actors who may not list the resource; rows stay protected by the API;
+ * - **a default permission the resource catalog doesn't confirm** (the derived type names another
+ *   table): that view is switched off and reported, never gated by the wrong permission;
  * - **a screen path another page has:** the framework stops the boot (`screen_path_conflict`); move
  *   `uiPath`.
  *
@@ -34,10 +39,11 @@ import {
   LoggerToken,
   PermissionProviderToken,
   type Provider,
+  ResourceCatalogToken,
   type Token,
   token,
 } from '@strutvane/framework/core'
-import { type CheckedView, checkView } from './check.ts'
+import { type CheckedView, checkView, type PermissionCatalog } from './check.ts'
 import type { ResourceView } from './define.ts'
 import { ResourceViewsDefinitionError } from './errors.ts'
 import { reportInvalidView } from './report.ts'
@@ -85,6 +91,7 @@ export function usableViews(
   views: readonly ResourceView[],
   logger: Logger | undefined,
   local: boolean,
+  catalog?: PermissionCatalog,
 ): CheckedView[] {
   const counts = new Map<string, number>()
   for (const view of views) counts.set(view.name, (counts.get(view.name) ?? 0) + 1)
@@ -107,7 +114,14 @@ export function usableViews(
       continue
     }
     try {
-      usable.push(checkView(view))
+      const checked = checkView(view, catalog)
+      if (checked.customPermission)
+        logger?.warn('resource_views.custom_permission', {
+          view: view.name,
+          permission: checked.permission,
+          detail: `Actors with ${checked.permission} see this view's screen, including the resource name, column names and lane values, even when they may not list the resource. Rows stay protected by the resource's own API.`,
+        })
+      usable.push(checked)
     } catch (error) {
       // Only a definition problem switches a view off; anything else is a bug and must surface.
       if (!(error instanceof ResourceViewsDefinitionError)) throw error
@@ -143,7 +157,10 @@ export function createResourceViewsProvider(options: ResourceViewsProviderOption
       addCatalog(app)
       const views =
         options.views ?? (app.container.has(ResourceViewsToken) ? app.make(ResourceViewsToken) : [])
-      const checked = usableViews(views, logger, isLocal(app))
+      const catalog = app.container.has(ResourceCatalogToken)
+        ? app.make(ResourceCatalogToken)
+        : undefined
+      const checked = usableViews(views, logger, isLocal(app), catalog)
       if (checked.length > 0 && !app.container.has(PermissionProviderToken))
         logger?.warn('resource_views.no_permission_provider', {
           detail:

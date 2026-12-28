@@ -3,7 +3,7 @@
  * shows itself instead of an empty string.
  */
 import { describe, expect, test } from 'vitest'
-import { formatMessage, RESOURCE_VIEWS_MESSAGES_EN } from '../src/shared/messages.ts'
+import { formatMessage, plainText, RESOURCE_VIEWS_MESSAGES_EN } from '../src/shared/messages.ts'
 
 describe('messages', () => {
   test('placeholders fill; missing ones stay; unknown keys return the key', () => {
@@ -35,5 +35,17 @@ describe('messages', () => {
       expect(key).toMatch(/^resource-views\.[a-z_.]+$/)
       expect(text).not.toMatch(/[<>\\]/)
     }
+  })
+
+  test('row data in placeholders loses control and bidi characters', () => {
+    expect(
+      formatMessage(RESOURCE_VIEWS_MESSAGES_EN, 'resource-views.client.event_over', {
+        title: 'Deal\u202Eevil\u0007',
+        when: 'Mon',
+      }),
+    ).toBe('Dealevil: Mon.')
+    expect(plainText(' a\u2066b\u009fc ')).toBe('abc')
+    expect([...plainText('x'.repeat(10), 5)]).toEqual(['x', 'x', 'x', 'x', '…'])
+    expect(plainText('abc', 0)).toBe('…')
   })
 })

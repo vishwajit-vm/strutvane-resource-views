@@ -26,13 +26,19 @@ import { type ColumnFacts, metadataOf, permissionTypeOf } from './model.ts'
 import type { BoardMembers, CalendarMembers, PositionKind } from './shared/contract.ts'
 
 /** A view whose columns fit its model, with what its screen serves. */
-export type CheckedView =
-  | { readonly view: BoardView; readonly permission: Permission; readonly members: BoardMembers }
-  | {
-      readonly view: CalendarView
-      readonly permission: Permission
-      readonly members: CalendarMembers
-    }
+export type CheckedView = (
+  | { readonly view: BoardView; readonly members: BoardMembers }
+  | { readonly view: CalendarView; readonly members: CalendarMembers }
+) & {
+  readonly permission: Permission
+  /** Whether the permission is not the CRUD API's own `<type>.viewAny` (see the provider). */
+  readonly customPermission: boolean
+}
+
+/** What {@link checkView} needs of the framework's resource catalog (`ResourceCatalogToken`). */
+export interface PermissionCatalog {
+  describe(type: string): { readonly table: string } | undefined
+}
 
 const POSITION_KINDS: ReadonlySet<string> = new Set<PositionKind>(['integer', 'double'])
 const DATE_KINDS: ReadonlySet<string> = new Set(['date', 'timestamp'])
@@ -148,7 +154,10 @@ function checkBoard(view: BoardView, meta: OrmResourceMetadata, check: ViewCheck
   const lanes = (view.lanes ?? values.map((value) => ({ value, label: null }))).map((lane) => {
     if (!values.includes(lane.value))
       check.fail(`lane "${lane.value}" is not a value of ${view.groupBy} (${values.join(', ')}).`)
-    return { value: lane.value, label: lane.label ?? laneLabel(lane.value) }
+    // A humanized value can come out address-like (`_https:x` → `Https:x`), which the framework's
+    // screen validation would refuse at boot: fall back to the value itself, already checked inert.
+    const label = lane.label ?? laneLabel(lane.value)
+    return { value: lane.value, label: isInertLabel(label) ? label : lane.value }
   })
   let position: { readonly position: string; readonly positionKind: PositionKind } | undefined
   let sort: readonly string[]
@@ -226,11 +235,35 @@ function checkCalendar(
  * const checked = checkView(pipeline)
  * checked.members.lanes // [{ value: 'lead', label: 'Lead' }, …]
  */
-export function checkView(view: ResourceView): CheckedView {
+export function checkView(view: ResourceView, catalog?: PermissionCatalog): CheckedView {
   const meta = metadataOf(view.model)
   const check = new ViewChecker(view, meta)
-  const permission: Permission = view.permission ?? `${permissionTypeOf(meta)}.viewAny`
+  const type = permissionTypeOf(meta)
+  const own: Permission = `${type}.viewAny`
+  const permission: Permission = view.permission ?? own
+  // The type is derived from the label (the framework's inflector is internal, RFC-0037 G8). When
+  // the catalog says it names another table (or none), the default would gate the screen with the
+  // wrong resource's permission: refuse instead of guessing.
+  if (
+    view.permission === null &&
+    catalog !== undefined &&
+    catalog.describe(type)?.table !== meta.table
+  )
+    check.fail(
+      `the CRUD API's permission name for ${meta.table} could not be derived (got "${type}"). Set permission: '<type>.viewAny' on the view, with the type your PermissionProvider uses for ${meta.table}.`,
+    )
+  const customPermission = permission !== own
   if (view.kind === 'board')
-    return { view, permission, members: Object.freeze(checkBoard(view, meta, check)) }
-  return { view, permission, members: Object.freeze(checkCalendar(view, meta, check)) }
+    return {
+      view,
+      permission,
+      customPermission,
+      members: Object.freeze(checkBoard(view, meta, check)),
+    }
+  return {
+    view,
+    permission,
+    customPermission,
+    members: Object.freeze(checkCalendar(view, meta, check)),
+  }
 }

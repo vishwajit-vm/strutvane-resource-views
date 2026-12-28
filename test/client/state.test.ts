@@ -119,6 +119,29 @@ describe('board state', () => {
     expect(isPending(removed, 1)).toBe(false)
   })
 
+  test('lane values and ids that are prototype keys are plain entries', () => {
+    const own = boardState(
+      Object.fromEntries([
+        ['__proto__', [card(1, '__proto__', 1)]],
+        ['constructor', []],
+      ]),
+    )
+    const state = applyBoardMove(own, {
+      id: 1,
+      toLane: 'constructor',
+      toIndex: 0,
+      groupBy: 'status',
+    })
+    expect(findCard(state, 1)).toEqual({ lane: 'constructor', index: 0 })
+    const back = rollbackBoardMove(state, 1)
+    expect(findCard(back, 1)).toEqual({ lane: '__proto__', index: 0 })
+    expect(Object.hasOwn(back.lanes, '__proto__')).toBe(true)
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined()
+    expect(() =>
+      applyBoardMove(own, { id: 1, toLane: 'toString', toIndex: 0, groupBy: 'status' }),
+    ).toThrow(/not a lane/)
+  })
+
   test('property: rolling back one of two independent moves leaves the other in place', () => {
     fc.assert(
       fc.property(
