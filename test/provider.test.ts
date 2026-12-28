@@ -180,7 +180,8 @@ describe('provider', () => {
   test('without a model catalog (a framework below 0.6) no screen is registered', async () => {
     const t = await viewsApp({ views: [tasks, holidays], catalog: null })
     expect(await screens(t)).toEqual([])
-    expect(t.logger.messages('debug')).toContain('resource_views.framework_too_old')
+    // Views to serve but no way to gate them: an outage an operator must see.
+    expect(t.logger.messages('warn')).toContain('resource_views.framework_too_old')
   })
 
   test('two views with one name are both switched off, reported once', async () => {

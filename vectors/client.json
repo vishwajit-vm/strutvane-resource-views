@@ -680,6 +680,13 @@
         "now": "2026-10-21T07:27:00Z"
       },
       "expected": 3600
+    },
+    {
+      "input": {
+        "header": "0",
+        "now": "2026-10-21T07:27:00Z"
+      },
+      "expected": 1
     }
   ],
   "moveBodies": [

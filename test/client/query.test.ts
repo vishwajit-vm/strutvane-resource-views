@@ -80,6 +80,14 @@ describe('page size', () => {
     expect(canLoadPage(board, 1001, 10)).toBe(false)
     expect(DEFAULT_MAX_PAGE_SIZE).toBe(100)
   })
+
+  test('a malformed page size is refused, never sent as page[size]=NaN', () => {
+    for (const pageSize of [0, -1, 2.5, Number.NaN]) {
+      expect(() => effectivePageSize(pageSize)).toThrow(/not a positive whole number/)
+      expect(canLoadPage({ pageSize }, 1)).toBe(false)
+      expect(() => laneQuery({ ...board, pageSize }, 'todo')).toThrow(RangeError)
+    }
+  })
 })
 
 describe('rangeQueries', () => {

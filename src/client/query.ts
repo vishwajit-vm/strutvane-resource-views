@@ -22,6 +22,8 @@ export const DEFAULT_MAX_PAGE_SIZE = 100
  * may set below 100 (RFC-0037 §5.1). A server maximum that isn't a positive whole number is
  * ignored.
  *
+ * @throws RangeError when `pageSize` itself isn't a positive whole number (a malformed entry)
+ *
  * @example
  * effectivePageSize(50, 25) // 25
  */
@@ -29,6 +31,8 @@ export function effectivePageSize(
   pageSize: number,
   serverMax: number = DEFAULT_MAX_PAGE_SIZE,
 ): number {
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1)
+    throw new RangeError(`Page size ${pageSize} is not a positive whole number.`)
   return Number.isSafeInteger(serverMax) && serverMax >= 1
     ? Math.min(pageSize, serverMax)
     : pageSize
@@ -46,6 +50,8 @@ export function canLoadPage(
   serverMax: number = DEFAULT_MAX_PAGE_SIZE,
 ): boolean {
   return (
+    Number.isSafeInteger(view.pageSize) &&
+    view.pageSize >= 1 &&
     Number.isSafeInteger(page) &&
     page >= 1 &&
     page * effectivePageSize(view.pageSize, serverMax) <= MAX_LIST_DEPTH

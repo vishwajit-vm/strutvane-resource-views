@@ -154,9 +154,9 @@ describe('outcomes', () => {
   test('Retry-After: seconds or an HTTP date; missing or unreadable gives the default; capped', () => {
     const now = Date.parse('2026-10-21T07:27:00Z')
     expect(retryAfterSeconds('30', now)).toBe(30)
-    expect(retryAfterSeconds(' 0 ', now)).toBe(0)
+    expect(retryAfterSeconds(' 0 ', now)).toBe(1)
     expect(retryAfterSeconds('Wed, 21 Oct 2026 07:28:00 GMT', now)).toBe(60)
-    expect(retryAfterSeconds('Wed, 21 Oct 2026 07:26:00 GMT', now)).toBe(0)
+    expect(retryAfterSeconds('Wed, 21 Oct 2026 07:26:00 GMT', now)).toBe(1)
     expect(retryAfterSeconds('99999999', now)).toBe(MAX_RETRY_AFTER_SECONDS)
     for (const header of [
       null,

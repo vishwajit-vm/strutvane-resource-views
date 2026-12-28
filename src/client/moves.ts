@@ -154,8 +154,8 @@ export const MAX_RETRY_AFTER_SECONDS = 3600
 /**
  * How many seconds to wait before offering a retry after a 429, from its `Retry-After` header
  * (RFC 9110 §10.2.3): either a number of seconds or an HTTP date. A missing or unreadable header
- * gives {@link DEFAULT_RETRY_AFTER_SECONDS}; a date in the past gives 0; anything longer than
- * {@link MAX_RETRY_AFTER_SECONDS} is capped.
+ * gives {@link DEFAULT_RETRY_AFTER_SECONDS}; a date in the past and `0` give 1 (never an instant
+ * retry button); anything longer than {@link MAX_RETRY_AFTER_SECONDS} is capped.
  *
  * @example
  * retryAfterSeconds('30') // 30
@@ -175,7 +175,7 @@ export function retryAfterSeconds(
     if (Number.isNaN(at)) return DEFAULT_RETRY_AFTER_SECONDS
     seconds = Math.max(0, Math.ceil((at - now) / 1000))
   }
-  return Math.min(seconds, MAX_RETRY_AFTER_SECONDS)
+  return Math.min(Math.max(seconds, 1), MAX_RETRY_AFTER_SECONDS)
 }
 
 /**

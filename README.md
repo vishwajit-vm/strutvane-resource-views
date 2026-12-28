@@ -47,6 +47,7 @@ The views have one source: the installer's provider passes them as `createResour
 ## Who sees what
 
 - A view's screen is shown to users who hold the model's `<model>.viewAny` permission (`deal.viewAny`) **and** whom the model's own policy lets list it (its `viewAny`, read through the framework's model catalog). Both must hold, so a screen never names a resource the API would refuse to list.
+- A resource the API serves to admins only through a route gate (`can:`, `role`) has no usable entry in the model catalog, so its views are hidden from everyone, admins included. Put the rule in the model's policy instead, and the view follows it.
 - A view with its own `permission` needs that permission in addition to the policy check: it can only narrow who sees the screen. The app logs `resource_views.custom_permission` (info) once.
 - Each card is a row the resource's policy lets the user see; a lane's count counts only those rows.
 - Keep a view's columns to fields every viewer may read: if the policy's `readableFields` hides one of them from someone, the renderer shows "not available" to that person instead of requesting it (closed, nothing leaks).

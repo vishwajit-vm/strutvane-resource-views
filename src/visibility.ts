@@ -11,7 +11,12 @@
  * - **the catalog doesn't know the table** (no class, two classes, admins only): hidden, and the
  *   view is reported once as switched off;
  * - **the catalog or the policy throws, or takes longer than the framework's 250 ms budget:** the
- *   framework hides the screen for that request;
+ *   framework hides the screen for that request. The policy call can't take the request's abort
+ *   `signal` (`allows` has no such parameter), so a slow policy finishes in the background; that is
+ *   at most one call per view and request;
+ * - **a table the API serves to admins only** (a route gate): the catalog answers no entry, so the
+ *   screen is hidden from everyone, admins included; the report says to move the rule into the
+ *   policy;
  * - **a guest:** the framework never runs the check for an `audience: 'any'` screen without an
  *   actor; a policy called with `null` decides like the API would.
  *

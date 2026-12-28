@@ -3,6 +3,7 @@
  * schema: every refusal names the view, the table and how to fix it, and a view that passes
  * carries exactly the members a renderer needs.
  */
+import { createHash } from 'node:crypto'
 import { Model, type ModelClass } from '@strutvane/framework/database'
 import fc from 'fast-check'
 import { beforeAll, describe, expect, test } from 'vitest'
@@ -39,6 +40,11 @@ function checkView(view: Parameters<typeof checkWith>[0], catalog: PermissionCat
 /** A served lane: its value and its label as catalog text. */
 function lane(value: string, fallback: string, key = value, view = 'tasks') {
   return { value, label: { key: `resource-views.view.${view}.lane.${key}`, fallback } }
+}
+
+/** The digest form of a lane key segment: `-` and the first 16 hex digits of SHA-256. */
+function digestKey(value: string): string {
+  return `-${createHash('sha256').update(value).digest('hex').slice(0, 16)}`
 }
 
 /** The framework's message-key rule (RFC-0016 §3.8). */
@@ -136,8 +142,8 @@ describe('boards', () => {
     })
     expect(checkView(defineBoard({ ...board, model: fake })).members).toMatchObject({
       lanes: [
-        lane('_https:x', '_https:x', '-0'),
-        lane('-//cdn', '-//cdn', '-1'),
+        lane('_https:x', '_https:x', digestKey('_https:x')),
+        lane('-//cdn', '-//cdn', digestKey('-//cdn')),
         lane('in_review', 'In review'),
       ],
     })
@@ -283,17 +289,38 @@ describe('models and permissions', () => {
     ).toBe('holidays')
   })
 
-  test('lane label keys: the value when it is one key segment and fits, else its position', () => {
-    expect(laneLabelKey('pipeline', 'won', 0)).toBe('resource-views.view.pipeline.lane.won')
-    expect(laneLabelKey('pipeline', 'in-review_2', 1)).toBe(
+  test('lane label keys: the value when it is one key segment and fits, else its digest', () => {
+    expect(laneLabelKey('pipeline', 'won')).toBe('resource-views.view.pipeline.lane.won')
+    expect(laneLabelKey('pipeline', 'in-review_2')).toBe(
       'resource-views.view.pipeline.lane.in-review_2',
     )
-    for (const value of ['On hold', 'a.b', '-x', 'été', ''])
-      expect(laneLabelKey('pipeline', value, 4)).toBe('resource-views.view.pipeline.lane.-4')
+    for (const value of ['On hold', 'a.b', '-x', 'été', '']) {
+      const key = laneLabelKey('pipeline', value)
+      expect(key).toBe(`resource-views.view.pipeline.lane.${digestKey(value)}`)
+      expect(key).toMatch(MESSAGE_KEY)
+    }
+    expect(laneLabelKey('pipeline', 'On hold')).not.toBe(laneLabelKey('pipeline', 'On Hold'))
     const name = 'n'.repeat(49)
     const fits = 'v'.repeat(128 - `resource-views.view.${name}.lane.`.length)
-    expect(laneLabelKey(name, fits, 2)).toHaveLength(128)
-    expect(laneLabelKey(name, `${fits}v`, 2)).toBe(`resource-views.view.${name}.lane.-2`)
+    expect(laneLabelKey(name, fits)).toHaveLength(128)
+    expect(laneLabelKey(name, `${fits}v`)).toBe(
+      `resource-views.view.${name}.lane.${digestKey(`${fits}v`)}`,
+    )
+  })
+
+  test('a lane keeps its key when lanes are reordered or an enum value is added before it', () => {
+    const keysOf = (options: readonly string[], lanes?: readonly string[]) => {
+      const fake = fakeModel({ status: { kind: 'enum', options, fillable: true } })
+      const { members } = checkView(
+        defineBoard({ ...board, model: fake, ...(lanes === undefined ? {} : { lanes }) }),
+      )
+      if (!('lanes' in members)) throw new Error('not a board')
+      return Object.fromEntries(members.lanes.map((served) => [served.value, served.label.key]))
+    }
+    const first = keysOf(['On hold', 'Done now'])
+    expect(keysOf(['Done now', 'On hold'])).toEqual(first)
+    expect(keysOf(['New one', 'On hold', 'Done now'])).toMatchObject(first)
+    expect(keysOf(['On hold', 'Done now'], ['Done now', 'On hold'])).toEqual(first)
   })
 
   test('the permission type follows the CRUD API: camelCase of the singular table name', () => {

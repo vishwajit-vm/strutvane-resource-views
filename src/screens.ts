@@ -113,7 +113,10 @@ export function registerViewScreens(
   catalog: ModelCatalogLike | undefined,
 ): boolean {
   if (!app.container.has(ScreenRegistryToken) || catalog === undefined) {
-    logger?.debug('resource_views.framework_too_old', { detail: UPGRADE })
+    // With views to serve this is an outage an operator must see (a v1 runtime, or two copies of
+    // the framework); with none it is only a note.
+    if (checked.length > 0) logger?.warn('resource_views.framework_too_old', { detail: UPGRADE })
+    else logger?.debug('resource_views.framework_too_old', { detail: UPGRADE })
     return false
   }
   const registrar = app.make(ScreenRegistryToken).for(RESOURCE_VIEWS_PACKAGE)

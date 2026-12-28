@@ -17,6 +17,7 @@
  * @module
  */
 
+import { createHash } from 'node:crypto'
 import type { Permission } from '@strutvane/framework/contracts'
 import type { OrmResourceMetadata } from '@strutvane/framework/database'
 import type { BoardView, CalendarView, ResourceView } from './define.ts'
@@ -135,18 +136,20 @@ const KEY_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/
 /**
  * The catalog key of a lane's label: `resource-views.view.<name>.lane.<value>`. A value that
  * can't be one key segment (a space, a dot, a non-ASCII letter) or that would make the key longer
- * than 128 characters uses its position instead, `lane.-<index>` (a value never starts with
- * `-` in that form, so the two can't collide).
+ * than 128 characters uses a digest of the value instead, `lane.-<16 hex>` (the first 16 hex
+ * digits of its SHA-256). The key always follows the value, never its position, so reordering
+ * lanes or adding an enum value never moves a translation to another lane. A valid value never
+ * starts with `-`, so the two forms can't collide.
  *
  * @example
- * laneLabelKey('pipeline', 'won', 3) // 'resource-views.view.pipeline.lane.won'
- * laneLabelKey('pipeline', 'On hold', 2) // 'resource-views.view.pipeline.lane.-2'
+ * laneLabelKey('pipeline', 'won') // 'resource-views.view.pipeline.lane.won'
+ * laneLabelKey('pipeline', 'On hold') // 'resource-views.view.pipeline.lane.-' + 16 hex digits
  */
-export function laneLabelKey(view: string, value: string, index: number): string {
+export function laneLabelKey(view: string, value: string): string {
   const prefix = `resource-views.view.${view}.lane.`
-  return KEY_SEGMENT.test(value) && prefix.length + value.length <= MESSAGE_KEY_CAP
-    ? `${prefix}${value}`
-    : `${prefix}-${index}`
+  if (KEY_SEGMENT.test(value) && prefix.length + value.length <= MESSAGE_KEY_CAP)
+    return `${prefix}${value}`
+  return `${prefix}-${createHash('sha256').update(value).digest('hex').slice(0, 16)}`
 }
 
 /**
@@ -175,20 +178,18 @@ function checkBoard(view: BoardView, meta: OrmResourceMetadata, check: ViewCheck
     check.fail(
       `"${view.groupBy}" has ${values.length} values, more than ${LIMITS.lanes} lanes. List the lanes to show with lanes: [...].`,
     )
-  const lanes = (view.lanes ?? values.map((value) => ({ value, label: null }))).map(
-    (lane, index) => {
-      if (!values.includes(lane.value))
-        check.fail(`lane "${lane.value}" is not a value of ${view.groupBy} (${values.join(', ')}).`)
-      // A humanized value can come out address-like (`_https:x` → `Https:x`), which the framework's
-      // screen validation would refuse at boot: fall back to the value itself, already checked inert.
-      const label = lane.label ?? laneLabel(lane.value)
-      const fallback = isInertLabel(label) ? label : lane.value
-      return {
-        value: lane.value,
-        label: { key: laneLabelKey(view.name, lane.value, index), fallback },
-      }
-    },
-  )
+  const lanes = (view.lanes ?? values.map((value) => ({ value, label: null }))).map((lane) => {
+    if (!values.includes(lane.value))
+      check.fail(`lane "${lane.value}" is not a value of ${view.groupBy} (${values.join(', ')}).`)
+    // A humanized value can come out address-like (`_https:x` → `Https:x`), which the framework's
+    // screen validation would refuse at boot: fall back to the value itself, already checked inert.
+    const label = lane.label ?? laneLabel(lane.value)
+    const fallback = isInertLabel(label) ? label : lane.value
+    return {
+      value: lane.value,
+      label: { key: laneLabelKey(view.name, lane.value), fallback },
+    }
+  })
   let position: { readonly position: string; readonly positionKind: PositionKind } | undefined
   let sort: readonly string[]
   if (view.position !== null) {

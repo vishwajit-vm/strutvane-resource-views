@@ -170,6 +170,7 @@ function build(): unknown {
       { header: 'Wed, 21 Oct 2026 07:28:00 GMT', now: '2026-10-21T07:27:00Z' },
       { header: null, now: '2026-10-21T07:27:00Z' },
       { header: '99999999', now: '2026-10-21T07:27:00Z' },
+      { header: '0', now: '2026-10-21T07:27:00Z' },
     ].map((input) => ({
       input,
       expected: retryAfterSeconds(input.header, Date.parse(input.now)),
@@ -194,7 +195,11 @@ function build(): unknown {
 describe('client test vectors', () => {
   test('the committed vectors equal what the reference implementation produces', () => {
     const fresh = JSON.stringify(build(), null, 2)
-    if (process.env['UPDATE_VECTORS'] === '1') writeFileSync(FILE, `${fresh}\n`)
+    if (process.env['UPDATE_VECTORS'] === '1') {
+      // Rewriting and then comparing the file with itself proves nothing: never in CI.
+      if (process.env['CI'] !== undefined) throw new Error('UPDATE_VECTORS is not allowed in CI.')
+      writeFileSync(FILE, `${fresh}\n`)
+    }
     expect(JSON.parse(readFileSync(FILE, 'utf8'))).toEqual(JSON.parse(fresh))
   })
 })
