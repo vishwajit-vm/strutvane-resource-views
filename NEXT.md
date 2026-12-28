@@ -24,8 +24,8 @@ Branch progress for `@strutvane/resource-views` 0.1 (hub RFC-0037, **accepted** 
 - **§13 item 8:** the range and move integration suites on server PostgreSQL and MySQL (Docker; name and remove our containers only).
 - ui renderers (G4) and list view modes (G3): hub#102, separate repo.
 
-## Gate
-See the PR body / the coordinator's re-run for the numbers of the current head.
+## Gate (agent-reported, 2026-12-29, at 4f69930)
+`npm ci` then `npm run ci` 3x in a row, lane c: all exit 0. Each run: 20 test files, 188 tests passed; coverage 99.2 / 95.94 / 100 / 99.65 (thresholds 90/90/85/90). The coordinator re-runs it before any merge.
 
 ## Framework gaps (RFC-0037 §10)
 G1 no ETag / bulk reorder; G2 metadata per model class (policy now from `ModelCatalogToken`); G3 no ui view-mode registry; G4 ui drops unknown screen types; G5 type members (lane labels) not resolved per request until the framework knows the two types; G6 no status colour tokens; G7 no OR filter; G8 the CRUD permission type comes from an internal inflector; G9 the framework doesn't know which resource a screen depends on (the add-on closes it with `visible`).
