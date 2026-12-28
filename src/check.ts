@@ -83,7 +83,7 @@ class ViewChecker {
       )
     if (!field.fillable)
       this.fail(
-        `${member} "${name}" is not fillable, so the API refuses to change it. Add it to the model's fillable list.`,
+        `${member} "${name}" is not fillable, so the API refuses to change it. Add it to the model's fillable list; a column named like a privilege (*_at, *_by, is_*, owner_id, user_id) must also be in allowSensitive.`,
       )
     return field
   }

@@ -74,7 +74,7 @@ export default defineConfig(() => ({
 
 /**
  * `app/views/index.ts`: no view yet, and a commented example on one of the app's own models. It
- * compiles and boots as written (`test/installer.test.ts`).
+ * loads as written (`test/installer.test.ts`).
  */
 export const VIEWS_TEMPLATE = `// Your boards and calendars (@strutvane/resource-views), drawn by the admin UI.
 //
@@ -91,6 +91,9 @@ export const VIEWS_TEMPLATE = `// Your boards and calendars (@strutvane/resource
 //     defineCalendar({ name: 'visits', label: 'Site visits', model: Visit,
 //       start: 'starts_at', end: 'ends_at' }),
 //   ]
+//
+// A drag saves through the model's own API, so the columns it changes must be fillable; columns
+// named like starts_at also need allowSensitive: ['starts_at', 'ends_at'] in the model.
 //
 // Columns are checked when the app starts: a view that doesn't fit its model is switched off and
 // logged with its file and line; the rest keep working.

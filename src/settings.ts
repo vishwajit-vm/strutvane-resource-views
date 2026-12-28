@@ -7,6 +7,7 @@
  *
  * @module
  */
+import { isInertLabel } from './define.ts'
 import { ResourceViewsConfigError } from './errors.ts'
 
 /** The settings, all optional. */
@@ -71,6 +72,11 @@ export function readSettings(raw: unknown): ResolvedSettings {
   const group: unknown = Reflect.get(raw, 'navigationGroup')
   if (group !== undefined && (typeof group !== 'string' || group.trim() === ''))
     fail('navigationGroup', 'must be non-empty text.')
+  if (typeof group === 'string' && !isInertLabel(group))
+    fail(
+      'navigationGroup',
+      'must be plain text: no control character or backslash, and no "word:" or "//" start.',
+    )
   return {
     enabled,
     uiPath,

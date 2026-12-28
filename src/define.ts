@@ -225,7 +225,7 @@ function column(view: string, member: string, value: unknown): string {
 }
 
 function columns(view: string, member: string, value: unknown, max: number): readonly string[] {
-  if (value === undefined) return []
+  if (value === undefined) return Object.freeze([])
   if (!Array.isArray(value)) fail(view, `${member} must be a list of column names.`)
   if (value.length > max) fail(view, `${member} lists ${value.length} columns; at most ${max}.`)
   const seen = new Set<string>()
@@ -260,13 +260,15 @@ function knownKeys(view: string, options: object, keys: ReadonlySet<string>): vo
 /** Where the caller of `defineBoard` / `defineCalendar` is: the first frame outside this module. */
 function callerSource(): string | null {
   const stack = new Error().stack ?? ''
-  const own = fileURLToPath(import.meta.url)
+  // Stack frames and `fileURLToPath` disagree on Windows separators (`C:/…` vs `C:\…`).
+  const slashes = (path: string): string => path.replace(/\\/g, '/')
+  const own = slashes(fileURLToPath(import.meta.url))
   for (const line of stack.split('\n').slice(1)) {
     const match = /\(?((?:file:\/\/)?[^\s()]+):(\d+):\d+\)?\s*$/.exec(line.trim())
     if (match === null) continue
     const raw = match[1] ?? ''
     const file = raw.startsWith('file://') ? fileURLToPath(raw) : raw
-    if (file === own || file.startsWith('node:')) continue
+    if (slashes(file) === own || file.startsWith('node:')) continue
     return `${file}:${match[2] ?? ''}`
   }
   return null
