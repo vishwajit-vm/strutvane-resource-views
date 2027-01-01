@@ -1,0 +1,130 @@
+{
+  "name": "@strutvane/resource-views",
+  "version": "0.0.0",
+  "description": "Kanban boards and calendars over any Strutvane resource: declared per model, checked against its schema, served as admin screens for @strutvane/ui. Every read and drag goes through the resource's own CRUD API, so its policy, validation and tenancy apply.",
+  "keywords": [
+    "strutvane",
+    "kanban",
+    "board",
+    "calendar",
+    "admin",
+    "resource-views",
+    "typescript"
+  ],
+  "homepage": "https://github.com/vishwajit-vm/strutvane-resource-views#readme",
+  "bugs": {
+    "url": "https://github.com/vishwajit-vm/strutvane-resource-views/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vishwajit-vm/strutvane-resource-views.git"
+  },
+  "license": "MIT",
+  "author": "Vishwajit Mall",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./client": {
+      "types": "./dist/client.d.mts",
+      "default": "./dist/client.mjs"
+    },
+    "./provider": {
+      "types": "./dist/provider.d.mts",
+      "default": "./dist/provider.mjs"
+    },
+    "./installer": {
+      "types": "./dist/installer.d.mts",
+      "default": "./dist/installer.mjs"
+    },
+    "./vectors/client.json": "./vectors/client.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "vectors",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.3"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=11.19.0",
+      "onFail": "error"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "build": "tsdown",
+    "ci": "biome check . && tsc --noEmit && vitest run --coverage && tsdown",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "changeset publish",
+    "test:perf": "vitest run --config vitest.perf.config.ts"
+  },
+  "peerDependencies": {
+    "@strutvane/framework": "^0.6.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@changesets/cli": "3.2.0",
+    "@electric-sql/pglite": "0.6.4",
+    "@strutvane/framework": "0.6.2",
+    "@types/node": "24.19.2",
+    "@vitest/coverage-v8": "5.1.2",
+    "fast-check": "4.10.2",
+    "tsdown": "0.23.12",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  },
+  "strutvane": {
+    "manifestVersion": 1,
+    "id": "resource-views",
+    "displayName": "Resource views",
+    "description": "Kanban boards and calendars over your own models, with drag and drop through each model's own API",
+    "category": "data",
+    "tags": [
+      "kanban",
+      "board",
+      "calendar",
+      "views"
+    ],
+    "kind": "package",
+    "docs": "https://github.com/vishwajit-vm/strutvane-resource-views#readme",
+    "framework": "^0.6.0",
+    "compat": "^0.6.0",
+    "installer": "./dist/installer.mjs",
+    "installs": {
+      "config": [
+        "config/resource-views.ts"
+      ],
+      "env": [],
+      "migrations": [],
+      "routes": [],
+      "providers": [
+        "@strutvane/resource-views/provider"
+      ]
+    }
+  },
+  "allowScripts": {
+    "esbuild@0.18.20": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "fsevents@2.3.3": false
+  }
+}
