@@ -8,7 +8,9 @@
 |---|---|
 | Package | `@strutvane/resource-views` |
 | Needs | `@strutvane/framework` `>=0.6.0 <0.7.0` (peer: its model catalog decides who sees a screen); the `@strutvane/ui` release that draws `resource-board` and `resource-calendar` screens (hub#102, not released yet: until then the screens are served but not drawn) |
-| License | MIT |
+| Part of | [Strutvane](https://github.com/vishwajit-vm/strutvane), a TypeScript framework and package ecosystem for B2B apps, in the spirit of Laravel |
+| Docs | https://vishwajit-vm.github.io/strutvane-docs/ |
+| License | MIT © Vishwajit Mall |
 
 ## What you get
 
@@ -79,3 +81,9 @@ No `.env` keys, no migrations, no routes.
 ## Development
 
 `npm ci` then `npm run ci` (Biome, tsc, Vitest with coverage, tsdown). No Docker: the tests boot a real Application with the framework's CRUD API on SQLite (`node:sqlite`) and PGlite.
+
+## Author
+
+Strutvane is created and maintained by **Vishwajit Mall** — [@vishwajitvm](https://github.com/vishwajitvm) · vishwajitmall50@gmail.com
+
+Trademarks: see [TRADEMARKS.md](TRADEMARKS.md).
