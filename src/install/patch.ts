@@ -106,7 +106,9 @@ function dropItem(body: string, item: string): string | undefined {
     `\\n[ \\t]*${name},`,
     `,\\n[ \\t]*${name}(?=[ \\t]*(?:\\n|$))`,
     `, ${name}(?=[ \\t]*(?:,|\\n|$))`,
-    ` ${name},`,
+    // First in the list only (after the opening bracket or a line break): never the value of a
+    // developer's `key: item` entry, which splicing would silently re-point at the next item.
+    `(?<=^|\\n[ \\t]*) ${name},`,
   ]) {
     const re = new RegExp(pattern)
     if (re.test(body)) return body.replace(re, '')

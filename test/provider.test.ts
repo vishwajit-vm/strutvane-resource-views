@@ -10,6 +10,7 @@ import {
   LoggerToken,
   ScreenRegistryToken,
 } from '@strutvane/framework/core'
+import { Model } from '@strutvane/framework/database'
 import { describe, expect, test } from 'vitest'
 import { defineBoard, defineCalendar } from '../src/define.ts'
 import { RESOURCE_VIEWS_ERROR_CODES, ResourceViewsDuplicateSourceError } from '../src/errors.ts'
@@ -214,6 +215,25 @@ describe('provider', () => {
       expect(await ids(t)).toEqual(['resource-views.holidays'])
       expect(await ids(t, actor('3', ['admin']))).toEqual(['resource-views.holidays'])
       expect(reportsFor(t, 'tasks')).toHaveLength(1)
+    })
+
+    test('a view on an unregistered second class for a served table: hidden, reported once', async () => {
+      // Same table, looser options than the served Task (nothing hidden): the screen would
+      // advertise this class's columns under Task's policy, so it is not served at all.
+      class LooseTask extends Model('tasks', { fillable: ['title', 'status', 'position'] }) {}
+      const loose = defineBoard({
+        name: 'loose',
+        label: 'Loose',
+        model: LooseTask,
+        groupBy: 'status',
+      })
+      const t = await viewsApp({ views: [loose, holidays] })
+      expect(await ids(t, actor('3', ['admin']))).toEqual(['resource-views.holidays'])
+      const reports = reportsFor(t, 'loose')
+      expect(reports).toHaveLength(1)
+      expect(reports[0]?.fields).toMatchObject({
+        detail: expect.stringContaining('declared on another class'),
+      })
     })
 
     test('the app policy refuses someone the PermissionProvider allows: no entry for them', async () => {

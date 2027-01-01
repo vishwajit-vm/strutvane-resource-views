@@ -45,10 +45,20 @@ export function assertMoveBody(view: BoardMembers | CalendarMembers, body: objec
 }
 
 /**
+ * Refuse to build a move for a view the server marked read-only: its columns aren't writable
+ * through the API, so the request could only fail (and a renderer should not offer the drag).
+ */
+function assertMovable(view: BoardMembers | CalendarMembers): void {
+  if (!view.movable)
+    throw new RangeError('This view is read-only (movable: false); no move can be sent.')
+}
+
+/**
  * The body of a board move: the new lane and/or position.
  *
- * @throws RangeError for a lane the board doesn't have, a position on a board without one, or a
- *   position that isn't a finite number (a whole number for an integer column)
+ * @throws RangeError on a board the server marked read-only (`movable: false`), for a lane the
+ *   board doesn't have, a position on a board without one, or a position that isn't a finite
+ *   number (a whole number for an integer column)
  *
  * @example
  * boardMoveBody(board, { lane: 'won', position: 1536 }) // { stage: 'won', position: 1536 }
@@ -57,6 +67,7 @@ export function boardMoveBody(
   board: BoardMembers,
   move: { readonly lane?: string; readonly position?: number },
 ): MoveBody {
+  assertMovable(board)
   const body: Record<string, string | number> = {}
   if (move.lane !== undefined) {
     if (!board.lanes.some((lane) => lane.value === move.lane))
@@ -82,8 +93,8 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 /**
  * The body of a calendar move: the new start and, with an end column, the new end.
  *
- * @throws RangeError for a value in the wrong format for the column, or an end on a calendar
- *   without one
+ * @throws RangeError on a calendar the server marked read-only (`movable: false`), for a value in
+ *   the wrong format for the column, or an end on a calendar without one
  *
  * @example
  * calendarMoveBody(calendar, { start: '2026-12-02T09:00:00.000Z', end: '2026-12-02T10:00:00.000Z' })
@@ -92,6 +103,7 @@ export function calendarMoveBody(
   calendar: CalendarMembers,
   move: { readonly start: string; readonly end?: string | null },
 ): MoveBody {
+  assertMovable(calendar)
   const format = calendar.allDay ? DATE : INSTANT
   const check = (value: string, column: string): void => {
     if (!format.test(value) || Number.isNaN(Date.parse(value)))

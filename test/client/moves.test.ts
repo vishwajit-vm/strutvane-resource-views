@@ -64,6 +64,14 @@ describe('board bodies', () => {
     expect(moveColumns(unpositioned)).toEqual(new Set(['status']))
   })
 
+  test('a read-only board (movable: false) builds no body at all', () => {
+    const readOnly = { ...board, movable: false }
+    expect(() => boardMoveBody(readOnly, { lane: 'won' })).toThrow(/read-only/)
+    expect(() =>
+      calendarMoveBody({ ...calendar, movable: false }, { start: '2026-12-02T09:00:00.000Z' }),
+    ).toThrow(/read-only/)
+  })
+
   test('refuses unknown lanes, positions on boards without one, and bad numbers', () => {
     expect(() => boardMoveBody(board, { lane: 'archived' })).toThrow(/not a lane/)
     expect(() => boardMoveBody(unpositioned, { position: 1 })).toThrow(/no position column/)

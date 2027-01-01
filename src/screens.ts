@@ -124,12 +124,16 @@ export function registerViewScreens(
   }
   const registrar = app.make(ScreenRegistryToken).for(RESOURCE_VIEWS_PACKAGE)
   for (const view of checked) {
-    const visible = policyVisibility(catalog, view.table, () => {
+    const target = { table: view.table, model: view.view.model }
+    const visible = policyVisibility(catalog, target, (reason) => {
       reportInvalidView(
         {
           view: view.view.name,
           source: view.view.source,
-          problem: `The model catalog has no usable class for the table "${view.table}" (no class, two classes, or the API serves it to admins only), so its policy can't decide who sees the screen. Serve the table with one ResourceController, or register its model in a provider's register().`,
+          problem:
+            reason === 'unknown-table'
+              ? `The model catalog has no usable class for the table "${view.table}" (no class, two classes, or the API serves it to admins only), so its policy can't decide who sees the screen. Serve the table with one ResourceController, or register its model in a provider's register().`
+              : `The view is declared on another class than the one the API serves the table "${view.table}" with, so the screen would show one class's columns under the other's policy. Declare the view on the served model class (import it from app/models).`,
         },
         logger,
       )

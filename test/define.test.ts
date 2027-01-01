@@ -80,6 +80,11 @@ describe('defineBoard', () => {
     refused(() => defineBoard({ ...board, order: Number.NaN }), /order must be a number/)
     refused(() => defineBoard({ ...board, title: 'a b' }), /title must be a column name/)
     refused(() => defineBoard({ ...board, groupBy: '1x' }), /groupBy must be a column name/)
+    for (const name of ['__proto__', 'constructor', 'prototype'])
+      refused(
+        () => defineBoard({ ...board, groupBy: name }),
+        /not __proto__, constructor or prototype/,
+      )
     refused(() => defineBoard({ ...board, fields: 'title' as never }), /list of column names/)
     refused(
       () =>

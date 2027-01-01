@@ -295,6 +295,10 @@ describe('patch', () => {
     expect(
       removeConfigKey(config.replace('resourceViews }', 'resourceViews: other }')),
     ).toBeUndefined()
+    // Our import is still there, but the developer uses it as another key's value: splicing
+    // ` resourceViews,` out would silently re-point `alias` at the next item.
+    const aliased = `import resourceViews from './resource-views.ts'\nexport default { app, alias: resourceViews, logging } satisfies ConfigFiles\n`
+    expect(removeConfigKey(aliased)).toBeUndefined()
     // A mixed-ending file is edited as it is; its import still goes with either ending.
     const mixed = `import x from 'x'\r\nimport resourceViewsProvider from '../app/providers/resource-views.provider.ts'\r\nconst providers = [A, resourceViewsProvider]\n`
     expect(removeProvider(mixed)).toBe("import x from 'x'\r\nconst providers = [A]\n")

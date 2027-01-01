@@ -20,10 +20,14 @@ function context(who: ReturnType<typeof actor> | null): ScreenVisibilityContext 
   }
 }
 
+/** The served class of the `deals` table in these tests. */
+class Deal {}
+const DEALS = { table: 'deals', model: Deal } as const
+
 function catalogOf(policies: Readonly<Record<string, Policy<unknown>>>): ModelCatalogLike {
   return {
     forTable: async (table) =>
-      Object.hasOwn(policies, table) ? { policy: policies[table] ?? {} } : undefined,
+      Object.hasOwn(policies, table) ? { model: Deal, policy: policies[table] ?? {} } : undefined,
   }
 }
 
@@ -33,7 +37,7 @@ describe('policyVisibility', () => {
       before: (user) => (user?.roles.includes('admin') === true ? true : undefined),
       viewAny: (user) => user?.roles.includes('sales') === true,
     }
-    const visible = policyVisibility(catalogOf({ deals: policy }), 'deals', () => undefined)
+    const visible = policyVisibility(catalogOf({ deals: policy }), DEALS, () => undefined)
     expect(await visible(context(actor('1', ['sales'])))).toBe(true)
     expect(await visible(context(actor('2', ['support'])))).toBe(false)
     expect(await visible(context(actor('3', ['admin'])))).toBe(true)
@@ -41,22 +45,38 @@ describe('policyVisibility', () => {
   })
 
   test('a policy without viewAny allows nobody (deny by default)', async () => {
-    const visible = policyVisibility(catalogOf({ deals: {} }), 'deals', () => undefined)
+    const visible = policyVisibility(catalogOf({ deals: {} }), DEALS, () => undefined)
     expect(await visible(context(actor('1', ['admin'])))).toBe(false)
   })
 
   test('only exactly true allows', async () => {
     const loose = { viewAny: () => 'yes' } as unknown as Policy<unknown>
-    const visible = policyVisibility(catalogOf({ deals: loose }), 'deals', () => undefined)
+    const visible = policyVisibility(catalogOf({ deals: loose }), DEALS, () => undefined)
     expect(await visible(context(actor('1')))).toBe(false)
   })
 
   test('a table the catalog does not know: hidden, reported once', async () => {
     const onUnknown = vi.fn()
-    const visible = policyVisibility(catalogOf({}), 'deals', onUnknown)
+    const visible = policyVisibility(catalogOf({}), DEALS, onUnknown)
     expect(await visible(context(actor('1')))).toBe(false)
     expect(await visible(context(actor('2')))).toBe(false)
     expect(onUnknown).toHaveBeenCalledOnce()
+    expect(onUnknown).toHaveBeenCalledWith('unknown-table')
+  })
+
+  test('a view on another class than the served one: hidden, even from admins, reported once', async () => {
+    const onUnusable = vi.fn()
+    class OtherDeal {}
+    const everyone: Policy<unknown> = { viewAny: () => true }
+    const visible = policyVisibility(
+      catalogOf({ deals: everyone }),
+      { table: 'deals', model: OtherDeal },
+      onUnusable,
+    )
+    expect(await visible(context(actor('1', ['admin'])))).toBe(false)
+    expect(await visible(context(actor('2')))).toBe(false)
+    expect(onUnusable).toHaveBeenCalledOnce()
+    expect(onUnusable).toHaveBeenCalledWith('other-class')
   })
 
   test('a catalog that throws hides the screen (the framework treats a throw as hidden)', async () => {
@@ -66,7 +86,7 @@ describe('policyVisibility', () => {
           throw new Error('not_booted')
         },
       },
-      'deals',
+      DEALS,
       () => undefined,
     )
     await expect(visible(context(actor('1')))).rejects.toThrow('not_booted')

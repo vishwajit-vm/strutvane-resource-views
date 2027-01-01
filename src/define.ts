@@ -24,6 +24,12 @@ const NAME = /^[a-z][a-z0-9_-]{0,48}$/
 /** A column name as the CRUD API spells it. */
 const COLUMN = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
 
+/**
+ * Names that reach `Object.prototype` when used as a key on a plain object (a move body, a
+ * renderer's row map). Never a real column; refused so no body silently loses a member.
+ */
+const PROTOTYPE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+
 /** A permission: `deal.viewAny`, `views.pipeline`. */
 const PERMISSION = /^[A-Za-z][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z][A-Za-z0-9_-]{0,63}){1,3}$/
 
@@ -219,8 +225,11 @@ function label(view: string, member: string, value: unknown, cap: number): strin
 }
 
 function column(view: string, member: string, value: unknown): string {
-  if (typeof value !== 'string' || !COLUMN.test(value))
-    fail(view, `${member} must be a column name such as "status" (letters, digits and _).`)
+  if (typeof value !== 'string' || !COLUMN.test(value) || PROTOTYPE_KEYS.has(value))
+    fail(
+      view,
+      `${member} must be a column name such as "status" (letters, digits and _; not __proto__, constructor or prototype).`,
+    )
   return value
 }
 
