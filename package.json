@@ -1,6 +1,6 @@
 {
   "name": "@strutvane/resource-views",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Kanban boards and calendars over any Strutvane resource: declared per model, checked against its schema, served as admin screens for @strutvane/ui. Every read and drag goes through the resource's own CRUD API, so its policy, validation and tenancy apply.",
   "keywords": [
     "strutvane",
