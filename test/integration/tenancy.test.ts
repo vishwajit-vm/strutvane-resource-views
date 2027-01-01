@@ -6,16 +6,11 @@
  * ORM's tenant scope (asserted below: the default PGlite user is a superuser and bypasses RLS).
  */
 import { runWithoutTenant, sql, unsafeRaw } from '@strutvane/framework/database'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { laneQuery } from '../../src/client/query.ts'
 import { defineBoard } from '../../src/define.ts'
 import type { BoardMembers } from '../../src/shared/contract.ts'
 import { actor, ENGINES, Task, TENANT_A, TENANT_B, viewsApp } from '../support/app.ts'
-
-// Framework 0.6's model catalog on the published framework (see support/framework-06.ts).
-vi.mock('@strutvane/framework', async (importOriginal) =>
-  (await import('../support/framework-06.ts')).frameworkWithModelCatalog(importOriginal),
-)
 
 const board = defineBoard({
   name: 'tasks',

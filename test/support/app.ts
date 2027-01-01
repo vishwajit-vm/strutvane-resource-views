@@ -9,7 +9,12 @@
  * - `tasks`: a board (enum `status`, integer `position`, a hidden `secret_note`, a non-fillable
  *   `owner_id` that decides who may see and move a task);
  * - `visits`: a calendar over timestamps (`starts_at`, nullable `ends_at`);
- * - `holidays`: a calendar over dates (`day`).
+ * - `holidays`: a calendar over dates (`day`);
+ * - `site_visits`: a two-word table;
+ * - `notes`: served by the framework's generated controller with no app policy (admins only).
+ *
+ * The model catalog is the framework's real one (v2 `Application`, framework 0.6): it answers with
+ * the policy each served table's controller resolves.
  */
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,10 +27,15 @@ import {
   DatabaseConnectionToken,
   defineConfig,
   defineRoutes,
+  type HttpContext,
+  type Middleware,
+  ModelCatalogToken,
+  type Next,
   type Policy,
   PolicyRegistryToken,
   ResourceController,
   Route,
+  resourceController,
   ServiceProvider,
 } from '@strutvane/framework'
 import {
@@ -61,7 +71,6 @@ import {
 import { afterEach } from 'vitest'
 import './tables.ts'
 import type { ResourceView } from '../../src/define.ts'
-import { modelCatalogToken } from '../../src/model-catalog.ts'
 import { createResourceViewsProvider } from '../../src/provider.ts'
 
 /** A generated 32-byte key (never a fixed test value). */
@@ -166,6 +175,28 @@ const LockedModel: ModelClass<'tasks', typeof lockedOptions> = Model('tasks', lo
 /** The tasks table with `status` NOT fillable: a board on it must be refused. */
 export class LockedTask extends LockedModel {}
 
+const noteOptions = { fillable: ['title', 'status'] } as const
+const NoteModel: ModelClass<'notes', typeof noteOptions> = Model('notes', noteOptions)
+/**
+ * Notes: served by the framework's generated controller (`resourceController`) with no policy of
+ * the app's own, so the API serves it to admins only (the generated fallback policy).
+ */
+export class Note extends NoteModel {}
+
+/**
+ * A `role:<name>` route gate, as apps write it: refuses anyone without one of the roles. The
+ * framework treats any `role` middleware as a route gate (admins only in the model catalog).
+ */
+class EnsureRole implements Middleware {
+  async handle(ctx: HttpContext, next: Next, ...roles: string[]): Promise<Response> {
+    const user = ctx.user
+    const held: readonly unknown[] = user !== null && Array.isArray(user.roles) ? user.roles : []
+    return roles.some((role) => held.includes(role))
+      ? next()
+      : ctx.json({ type: 'about:blank', title: 'Forbidden', status: 403 }, 403)
+  }
+}
+
 class TaskController extends ResourceController<typeof Task> {
   protected readonly model = Task
 }
@@ -260,8 +291,14 @@ ${tenant}      t.string('name')
 ${tenant}      t.string('title')
       t.date('day')
     })
+    schema.create('notes', (t) => {
+      t.id()
+${tenant}      t.string('title')
+      t.enum('status', ['open', 'closed']).default('open')
+    })
   },
   down(schema) {
+    schema.dropIfExists('notes')
     schema.dropIfExists('site_visits')
     schema.dropIfExists('holidays')
     schema.dropIfExists('visits')
@@ -328,20 +365,21 @@ export interface ViewsAppOptions {
   /** Extra providers (after the views provider). */
   readonly providers?: readonly Provider[]
   /**
-   * The model catalog's answers by table (framework 0.6, bound only when the test file mocks the
-   * framework with `support/framework-06.ts`). Default: each served table with the policy the API
-   * serves it under. `null`: no catalog bound.
+   * Route middleware in front of every action of a served resource, by resource name
+   * (`{ tasks: ['can:manage-tasks'] }`). The ability `manage-tasks` (admins) and the alias `role`
+   * are defined. A route gate makes the framework's model catalog answer `undefined` for the table
+   * (the API serves it to admins only through the route, so no policy can speak for it).
    */
-  readonly catalog?: Readonly<Record<string, Policy<unknown> | undefined>> | null
+  readonly gates?: Readonly<Partial<Record<ServedResource, readonly string[]>>>
+  /**
+   * Model classes the app registers in the real model catalog in a provider's `register()`
+   * (`[LockedTask]`: a second class for `tasks`, so the catalog answers neither).
+   */
+  readonly catalogModels?: readonly (typeof LockedTask)[]
 }
 
-/** The policies the test app's CRUD API serves, by table. */
-export const SERVED_POLICIES: Readonly<Record<string, Policy<unknown>>> = Object.freeze({
-  tasks: TASK_POLICY as Policy<unknown>,
-  visits: VISIT_POLICY as Policy<unknown>,
-  holidays: openPolicy,
-  site_visits: openPolicy,
-})
+/** The resources the test app serves through its CRUD API. */
+export type ServedResource = 'tasks' | 'visits' | 'holidays' | 'site_visits' | 'notes'
 
 /** What {@link viewsApp} returns. */
 export interface ViewsApp {
@@ -411,6 +449,21 @@ export async function viewsApp(options: ViewsAppOptions = {}): Promise<ViewsApp>
       registry.register(SiteVisit, openPolicy)
     }
   }
+  const catalogModels = options.catalogModels ?? []
+  class CatalogProvider extends ServiceProvider {
+    override register(app: Application): void {
+      // App code's way to add a class to the model catalog (framework 0.6, RFC-0029 §6).
+      for (const model of catalogModels) app.make(ModelCatalogToken).register(model)
+    }
+  }
+  const gates = options.gates ?? {}
+  const served = <T extends { middleware(...references: string[]): T }>(
+    name: ServedResource,
+    routes: T,
+  ): T => {
+    const references = gates[name] ?? []
+    return references.length === 0 ? routes : routes.middleware(...references)
+  }
   const asRuntime = options.runtimeRole === true && engine === 'pglite'
   /** Test setup and inspection run as the owner: RLS would hide or refuse other tenants' rows. */
   const asOwner = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -441,33 +494,28 @@ export async function viewsApp(options: ViewsAppOptions = {}): Promise<ViewsApp>
     .withProviders([
       createResourceViewsProvider({ views: options.views ?? [] }),
       TestProvider,
+      CatalogProvider,
       ...(options.providers ?? []),
     ])
     .withRouting({
       api: defineRoutes([
-        Route.apiResource('tasks', TaskController),
-        Route.apiResource('visits', VisitController),
-        Route.apiResource('holidays', HolidayController),
-        Route.apiResource('site_visits', SiteVisitController),
+        served('tasks', Route.apiResource('tasks', TaskController)),
+        served('visits', Route.apiResource('visits', VisitController)),
+        served('holidays', Route.apiResource('holidays', HolidayController)),
+        served('site_visits', Route.apiResource('site_visits', SiteVisitController)),
+        served('notes', Route.apiResource('notes', resourceController(Note))),
       ]),
     })
     .withMiddleware((middleware) => {
       middleware.rateLimiter('api', { maxAttempts: 100_000, decaySeconds: 60 })
+      middleware.alias({ role: EnsureRole })
+      middleware.defineAbility('manage-tasks', (user) => has(user, 'admin'))
     })
     .create()
   const logger = new MemoryLogger()
   app.container.value(LoggerToken, logger)
   app.container.value(DatabaseConnectionToken, connection)
   if (granted !== null) app.container.value(PermissionProviderToken, permissions(granted))
-  const catalogToken = modelCatalogToken()
-  const answers = options.catalog === undefined ? SERVED_POLICIES : options.catalog
-  if (catalogToken !== undefined && answers !== null)
-    app.container.value(catalogToken, {
-      async forTable(table: string) {
-        const policy = Object.hasOwn(answers, table) ? answers[table] : undefined
-        return policy === undefined ? undefined : Object.freeze({ policy })
-      },
-    })
   await app.boot()
   cleanups.push(() => app.shutdown().then(() => undefined))
   return {

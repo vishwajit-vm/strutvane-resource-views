@@ -93,13 +93,16 @@ export function viewScreenRegistration(
   }
 }
 
-/** The debug hint when the framework is below the peer range (RFC-0037 §4.3, framework floor). */
+/**
+ * The hint when the app has no screen registry or no model catalog: the v1 runtime, a bare core app,
+ * or two copies of the framework (RFC-0037 §4.3).
+ */
 const UPGRADE =
-  'Boards and calendars need the screen registry and the model catalog of @strutvane/framework 0.6 or later. Upgrade the framework; until then no view screen is registered.'
+  'Boards and calendars need the screen registry and the model catalog of the v2 Application (@strutvane/framework 0.6 or later, one copy in the app). Boot the app with Application.configure(), run npm ls @strutvane/framework to find a second copy, or upgrade the framework; until then no view screen is registered.'
 
 /**
- * Register a screen per checked view, in `boot()`. Returns `false` (and registers nothing) on a
- * framework without a screen registry or without a model catalog (below 0.6): without the
+ * Register a screen per checked view, in `boot()`. Returns `false` (and registers nothing) in an
+ * app without a screen registry or without a model catalog (not the v2 Application): without the
  * resource's own policy a screen can't be gated correctly, so none is served (fail closed).
  *
  * @example

@@ -24,8 +24,8 @@
  *   one name:** that view (both, for a duplicate) is switched off and reported once with its file
  *   and line (`report.ts`), and the app boots. Columns change with every migration, so a view must
  *   never take an app down;
- * - **no screen registry or no model catalog** (a framework below 0.6): nothing is registered
- *   (debug log);
+ * - **no screen registry or no model catalog** (the v1 runtime or a bare core app, not the v2
+ *   `Application`): nothing is registered (a warning when there are views to serve, else debug);
  * - **the model catalog has no usable class for a view's table:** that screen is hidden and the
  *   view reported once (`visibility.ts`);
  * - **no `PermissionProvider` bound:** the framework hides every screen; a warning says why;
@@ -38,6 +38,7 @@
  *
  * @module
  */
+import { ModelCatalogToken } from '@strutvane/framework'
 import type { Logger } from '@strutvane/framework/contracts'
 import {
   type Application,
@@ -59,7 +60,7 @@ import {
   ResourceViewsDefinitionError,
   ResourceViewsDuplicateSourceError,
 } from './errors.ts'
-import { type ModelCatalogLike, modelCatalogToken } from './model-catalog.ts'
+import type { ModelCatalogLike } from './model-catalog.ts'
 import { reportInvalidView } from './report.ts'
 import { RESOURCE_VIEWS_PACKAGE, registerViewScreens } from './screens.ts'
 import { CONFIG_KEY, readSettings } from './settings.ts'
@@ -160,14 +161,14 @@ export function usableViews(
   return usable
 }
 
-/** The model catalog, when the framework has one (0.6 and later) and the app bound it. */
+/**
+ * The model catalog, when the app bound it. The v2 `Application` always does; the v1 runtime and a
+ * bare core app don't, and then no screen is registered (fail closed, see `registerViewScreens`).
+ */
 function modelCatalogOf(
   app: Pick<Application, 'container' | 'make'>,
 ): ModelCatalogLike | undefined {
-  const catalogToken = modelCatalogToken()
-  return catalogToken !== undefined && app.container.has(catalogToken)
-    ? app.make(catalogToken)
-    : undefined
+  return app.container.has(ModelCatalogToken) ? app.make(ModelCatalogToken) : undefined
 }
 
 /**

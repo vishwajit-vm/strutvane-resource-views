@@ -2,6 +2,7 @@
  * Type-level tests: misuse of the public API fails to compile (checked by `tsc` and by vitest's
  * typecheck mode). Each `@ts-expect-error` must stay an error, or the build fails.
  */
+import type { ModelCatalog } from '@strutvane/framework'
 import type { Permission } from '@strutvane/framework/contracts'
 import { describe, expectTypeOf, test } from 'vitest'
 import {
@@ -19,6 +20,7 @@ import {
   defineCalendar,
   type ResourceView,
 } from '../src/index.ts'
+import type { ModelCatalogLike } from '../src/model-catalog.ts'
 import { Task, Visit } from './support/app.ts'
 
 describe('definition types', () => {
@@ -74,5 +76,14 @@ describe('client types', () => {
     expectTypeOf(plan.kind).toEqualTypeOf<'ok' | 'load-more' | 'too-crowded'>()
     // @ts-expect-error the calendar views are month and week
     calendarKey({ mode: 'idle' }, ' ', 1, { view: 'day', allDay: false })
+  })
+})
+
+describe('the model catalog', () => {
+  test("the framework's catalog is what the visibility check reads", () => {
+    expectTypeOf<ModelCatalog>().toExtend<ModelCatalogLike>()
+    // @ts-expect-error a catalog without a policy per entry can't gate a screen
+    const broken: ModelCatalogLike = { forTable: async () => ({ model: 'x' }) }
+    expectTypeOf(broken).toEqualTypeOf<ModelCatalogLike>()
   })
 })

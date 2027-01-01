@@ -6,7 +6,7 @@
  * for actors without the permission.
  */
 import { ResourceCatalogToken } from '@strutvane/framework/core'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { boardMoveBody } from '../../src/client/moves.ts'
 import { planBoardMove } from '../../src/client/positions.ts'
 import { canLoadPage, laneQuery } from '../../src/client/query.ts'
@@ -14,11 +14,6 @@ import { defineBoard } from '../../src/define.ts'
 import { metadataOf, permissionTypeOf } from '../../src/model.ts'
 import type { BoardMembers } from '../../src/shared/contract.ts'
 import { actor, ENGINES, SiteVisit, Task, type ViewsApp, viewsApp } from '../support/app.ts'
-
-// Framework 0.6's model catalog on the published framework (see support/framework-06.ts).
-vi.mock('@strutvane/framework', async (importOriginal) =>
-  (await import('../support/framework-06.ts')).frameworkWithModelCatalog(importOriginal),
-)
 
 const board = defineBoard({
   name: 'tasks',

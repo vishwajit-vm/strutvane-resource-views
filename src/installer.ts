@@ -122,7 +122,7 @@ export default createResourceViewsProvider({ views })
 
 /** The installer's last message: what to do next. */
 export const NEXT_STEPS: string =
-  "Resource views are installed; there is none yet. Next: declare a board or calendar on one of your own models in app/views/index.ts (the file shows how). A view appears in the admin for users with the model's <model>.viewAny permission whom the model's own policy lets list it, and every card and drag goes through the model's own API, so its policy decides. The admin draws views from the @strutvane/ui release that supports resource-board and resource-calendar screens (not released yet; until then the screens are served but not drawn). Needs @strutvane/framework 0.6. The installer never edits your models or policies."
+  "Resource views are installed; there is none yet. Next: declare a board or calendar on one of your own models in app/views/index.ts (the file shows how). A view appears in the admin for users with the model's <model>.viewAny permission whom the model's own policy lets list it, and every card and drag goes through the model's own API, so its policy decides. The admin draws them with @strutvane/ui 0.6 or later. Needs @strutvane/framework 0.6. The installer never edits your models or policies."
 
 async function readIfExists(ctx: DevkitInstallContext, path: string): Promise<string | undefined> {
   return (await ctx.fs.exists(path)) ? ctx.fs.read(path) : undefined

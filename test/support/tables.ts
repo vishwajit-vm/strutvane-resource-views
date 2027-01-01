@@ -67,6 +67,19 @@ export interface NewSiteVisit {
   day: string
 }
 
+/** A row of `notes`. */
+export interface NoteRow {
+  id: number
+  tenant_id?: string
+  title: string
+  status: 'open' | 'closed'
+}
+/** What creating a note takes. */
+export interface NewNote {
+  title: string
+  status?: 'open' | 'closed'
+}
+
 declare module '@strutvane/framework/database' {
   interface TableRegistry {
     tasks: { row: TaskRow; insert: NewTask; update: Partial<NewTask>; json: object }
@@ -78,5 +91,6 @@ declare module '@strutvane/framework/database' {
       update: Partial<NewSiteVisit>
       json: object
     }
+    notes: { row: NoteRow; insert: NewNote; update: Partial<NewNote>; json: object }
   }
 }

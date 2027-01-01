@@ -130,12 +130,40 @@ class ViewChecker {
 
 /** A catalog key, as the framework's screen validation accepts it (RFC-0016 §3.8). */
 const MESSAGE_KEY_CAP = 128
-/** A lane value usable as one key segment; never starts with `-`, so it can't look like an index. */
-const KEY_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/
+/**
+ * A lane value usable as one key segment; never starts with `-`, so it can't look like a digest.
+ * Lowercase only: the framework accepts uppercase keys, but `@strutvane/ui` (0.6) accepts only
+ * `^[a-z][a-z0-9_.-]*$` and drops the whole screen otherwise, so `Won` gets a digest key.
+ */
+const KEY_SEGMENT = /^[a-z0-9_][a-z0-9_-]*$/
+
+/** Control and format characters (zero-width, soft hyphen, BOM, bidi): invisible in a lane name. */
+const FORMAT_CHARACTERS = /[\p{Cc}\p{Cf}]/u
+
+/**
+ * Whether an enum value can be served as a lane's value: a renderer sends it back unchanged as a
+ * filter and a write, so it must be exactly the text it shows. Besides inert text of at most 64
+ * characters, that means no control or format characters, and no whitespace to trim or collapse
+ * (leading, trailing, repeated, or anything but a plain space). `@strutvane/ui` drops a board
+ * whose lane values don't meet this, so the boot check refuses it first, with a message.
+ *
+ * @example
+ * isServableLaneValue('On hold') // true
+ * isServableLaneValue('On  hold ') // false
+ */
+export function isServableLaneValue(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= 64 &&
+    isInertLabel(value) &&
+    !FORMAT_CHARACTERS.test(value) &&
+    value.replace(/\s+/g, ' ').trim() === value
+  )
+}
 
 /**
  * The catalog key of a lane's label: `resource-views.view.<name>.lane.<value>`. A value that
- * can't be one key segment (a space, a dot, a non-ASCII letter) or that would make the key longer
+ * can't be one key segment (an uppercase letter, a space, a dot, a non-ASCII letter) or that would make the key longer
  * than 128 characters uses a digest of the value instead, `lane.-<16 hex>` (the first 16 hex
  * digits of its SHA-256). The key always follows the value, never its position, so reordering
  * lanes or adding an enum value never moves a translation to another lane. A valid value never
@@ -170,9 +198,9 @@ function checkBoard(view: BoardView, meta: OrmResourceMetadata, check: ViewCheck
     check.fail(`groupBy "${view.groupBy}" must be an enum column (t.enum(…)); it is ${group.kind}.`)
   check.filterable('groupBy', group, ['eq'])
   for (const value of values)
-    if (!isInertLabel(value) || value.length > 64)
+    if (!isServableLaneValue(value))
       check.fail(
-        `the enum value ${JSON.stringify(value.slice(0, 40))} can't be served as a lane name.`,
+        `the enum value ${JSON.stringify(value.slice(0, 40))} can't be served as a lane name: use plain text of 1 to 64 characters, without control or invisible characters and without leading, trailing or repeated spaces.`,
       )
   if (view.lanes === null && values.length > LIMITS.lanes)
     check.fail(

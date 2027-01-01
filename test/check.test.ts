@@ -9,6 +9,7 @@ import fc from 'fast-check'
 import { beforeAll, describe, expect, test } from 'vitest'
 import {
   checkView as checkWith,
+  isServableLaneValue,
   laneLabel,
   laneLabelKey,
   type PermissionCatalog,
@@ -49,6 +50,21 @@ function digestKey(value: string): string {
 
 /** The framework's message-key rule (RFC-0016 §3.8). */
 const MESSAGE_KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,127}$/
+
+/** The catalog-key rule of `@strutvane/ui` 0.6's screen parser (stricter: lowercase only). */
+const UI_CATALOG_KEY = /^[a-z][a-z0-9_.-]{0,199}$/
+
+/**
+ * What `@strutvane/ui` 0.6 requires of a lane value before it draws the board (its `laneValue`):
+ * no control or format characters and nothing its text cleaning would change.
+ */
+function uiAcceptsLaneValue(value: string): boolean {
+  const cleaned = value
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return value.length > 0 && value.length <= 64 && cleaned === value
+}
 
 function refused(view: Parameters<typeof checkView>[0], message: RegExp): void {
   expect(() => checkView(view)).toThrow(ResourceViewsDefinitionError)
@@ -136,6 +152,35 @@ describe('boards', () => {
     refused(defineBoard({ ...board, model: fake }), /can't be served as a lane name/)
   })
 
+  test('an enum value a renderer would have to clean is refused (ui drops such a board)', () => {
+    for (const bad of [
+      ' ok',
+      'ok ',
+      'on  hold',
+      'on\u00a0hold',
+      'zero\u200bwidth',
+      'soft\u00adhyphen',
+      '\ufeffbom',
+    ]) {
+      const fake = fakeModel({ status: { kind: 'enum', options: ['ok', bad], fillable: true } })
+      refused(
+        defineBoard({ ...board, model: fake }),
+        /can't be served as a lane name: use plain text/,
+      )
+      expect(uiAcceptsLaneValue(bad)).toBe(false)
+    }
+  })
+
+  test('property: a lane value passes the boot check exactly when ui 0.6 would draw it', () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 70, unit: 'grapheme-composite' }), (value) => {
+        // Inert-text rules (addresses, backslash) are this package's own, on top of ui's.
+        if (!isInertLabel(value)) return
+        expect(isServableLaneValue(value)).toBe(uiAcceptsLaneValue(value))
+      }),
+    )
+  })
+
   test('a humanized lane label that comes out address-like falls back to the value', () => {
     const fake = fakeModel({
       status: { kind: 'enum', options: ['_https:x', '-//cdn', 'in_review'], fillable: true },
@@ -155,7 +200,7 @@ describe('boards', () => {
         fc
           .array(fc.string({ minLength: 1, maxLength: 64 }), { minLength: 1, maxLength: 5 })
           .map((values) => [...new Set(values)])
-          .filter((values) => values.every((value) => isInertLabel(value))),
+          .filter((values) => values.every((value) => isServableLaneValue(value))),
         (values) => {
           const fake = fakeModel({ status: { kind: 'enum', options: values, fillable: true } })
           const { members } = checkView(defineBoard({ ...board, model: fake }))
@@ -163,6 +208,8 @@ describe('boards', () => {
           for (const served of members.lanes) {
             expect(isInertLabel(served.label.fallback), served.label.fallback).toBe(true)
             expect(served.label.key).toMatch(MESSAGE_KEY)
+            expect(served.label.key).toMatch(UI_CATALOG_KEY)
+            expect(uiAcceptsLaneValue(served.value), served.value).toBe(true)
           }
           const keys = members.lanes.map((served) => served.label.key)
           expect(new Set(keys).size).toBe(keys.length)
@@ -294,10 +341,12 @@ describe('models and permissions', () => {
     expect(laneLabelKey('pipeline', 'in-review_2')).toBe(
       'resource-views.view.pipeline.lane.in-review_2',
     )
-    for (const value of ['On hold', 'a.b', '-x', 'été', '']) {
+    // Uppercase can't be a segment: ui 0.6 accepts lowercase catalog keys only.
+    for (const value of ['On hold', 'Won', 'HIGH', 'a.b', '-x', 'été', '']) {
       const key = laneLabelKey('pipeline', value)
       expect(key).toBe(`resource-views.view.pipeline.lane.${digestKey(value)}`)
       expect(key).toMatch(MESSAGE_KEY)
+      expect(key).toMatch(UI_CATALOG_KEY)
     }
     expect(laneLabelKey('pipeline', 'On hold')).not.toBe(laneLabelKey('pipeline', 'On Hold'))
     const name = 'n'.repeat(49)

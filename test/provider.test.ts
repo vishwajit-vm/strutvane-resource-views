@@ -8,8 +8,9 @@ import {
   defineProvider,
   ErrorRegistryToken,
   LoggerToken,
+  ScreenRegistryToken,
 } from '@strutvane/framework/core'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { defineBoard, defineCalendar } from '../src/define.ts'
 import { RESOURCE_VIEWS_ERROR_CODES, ResourceViewsDuplicateSourceError } from '../src/errors.ts'
 import provider, {
@@ -18,20 +19,19 @@ import provider, {
   registerErrorCodes,
   usableViews,
 } from '../src/provider.ts'
-import { viewScreenRegistration } from '../src/screens.ts'
+import { registerViewScreens, viewScreenRegistration } from '../src/screens.ts'
+import { readSettings } from '../src/settings.ts'
 import {
   actor,
   Holiday,
+  LockedTask,
   MemoryLogger,
-  SERVED_POLICIES,
+  Note,
   Task,
   useTestSchema,
+  type ViewsApp,
   viewsApp,
 } from './support/app.ts'
-
-vi.mock('@strutvane/framework', async (importOriginal) =>
-  (await import('./support/framework-06.ts')).frameworkWithModelCatalog(importOriginal),
-)
 
 /** A resource catalog that confirms the test tables' permission types. */
 const resources = {
@@ -160,28 +160,89 @@ describe('provider', () => {
     ])
   })
 
-  test('a table the model catalog does not know: its screen is hidden, reported once', async () => {
-    const t = await viewsApp({
-      views: [tasks, holidays],
-      catalog: { holidays: SERVED_POLICIES['holidays'] },
-    })
-    expect((await screens(t)).map((screen) => screen['id'])).toEqual(['resource-views.holidays'])
-    expect((await screens(t)).map((screen) => screen['id'])).toEqual(['resource-views.holidays'])
-    const reports = t.logger.entries.filter(
-      (entry) => entry.message === 'resource_views.view_invalid',
+  /** The ids of the screens `who` is served, sorted. */
+  async function ids(t: ViewsApp, who = actor('1')): Promise<string[]> {
+    return (await screens(t, who)).map((screen) => String(screen['id'])).sort()
+  }
+
+  /** The `view_invalid` reports for one view. */
+  function reportsFor(t: ViewsApp, view: string) {
+    return t.logger.entries.filter(
+      (entry) => entry.message === 'resource_views.view_invalid' && entry.fields?.['view'] === view,
     )
-    expect(reports).toHaveLength(1)
-    expect(reports[0]?.fields).toMatchObject({
-      view: 'tasks',
-      detail: expect.stringContaining('no usable class for the table "tasks"'),
+  }
+
+  // RFC-0037 §13 item 1 on the framework's real model catalog (framework 0.6): the cases a
+  // hand-bound catalog could not express.
+  describe('the real model catalog decides who sees a screen', () => {
+    test('a resource behind a can: route gate: hidden from everyone, admins included, reported once', async () => {
+      const t = await viewsApp({ views: [tasks, holidays], gates: { tasks: ['can:manage-tasks'] } })
+      const admin = actor('3', ['admin'])
+      // The API still serves admins through the gate; the catalog can't name a policy for it.
+      expect((await t.json('GET', '/api/tasks', { actor: admin })).status).toBe(200)
+      expect((await t.json('GET', '/api/tasks', { actor: actor('1') })).status).toBe(403)
+      expect(await ids(t)).toEqual(['resource-views.holidays'])
+      expect(await ids(t, admin)).toEqual(['resource-views.holidays'])
+      const reports = reportsFor(t, 'tasks')
+      expect(reports).toHaveLength(1)
+      expect(reports[0]?.fields).toMatchObject({
+        detail: expect.stringContaining('no usable class for the table "tasks"'),
+      })
+    })
+
+    test('a resource behind a role route gate: hidden from everyone', async () => {
+      const t = await viewsApp({ views: [tasks, holidays], gates: { tasks: ['role:admin'] } })
+      expect((await t.json('GET', '/api/tasks', { actor: actor('1') })).status).toBe(403)
+      expect(await ids(t)).toEqual(['resource-views.holidays'])
+      expect(await ids(t, actor('3', ['admin']))).toEqual(['resource-views.holidays'])
+    })
+
+    test('a generated resource with no app policy (admins only): only admins see it', async () => {
+      const notes = defineBoard({ name: 'notes', label: 'Notes', model: Note, groupBy: 'status' })
+      const t = await viewsApp({ views: [notes, holidays] })
+      const admin = actor('3', ['admin'])
+      // The screen and the API agree for both actors.
+      expect((await t.json('GET', '/api/notes', { actor: actor('1') })).status).toBe(403)
+      expect((await t.json('GET', '/api/notes', { actor: admin })).status).toBe(200)
+      expect(await ids(t)).toEqual(['resource-views.holidays'])
+      expect(await ids(t, admin)).toEqual(['resource-views.holidays', 'resource-views.notes'])
+      expect(reportsFor(t, 'notes')).toEqual([])
+    })
+
+    test('a table two classes claim: the catalog answers neither, the screen is hidden', async () => {
+      const t = await viewsApp({ views: [tasks, holidays], catalogModels: [LockedTask] })
+      expect(await ids(t)).toEqual(['resource-views.holidays'])
+      expect(await ids(t, actor('3', ['admin']))).toEqual(['resource-views.holidays'])
+      expect(reportsFor(t, 'tasks')).toHaveLength(1)
+    })
+
+    test('the app policy refuses someone the PermissionProvider allows: no entry for them', async () => {
+      // `granted: ['*']`: the PermissionProvider allows `task.viewAny` to everyone; the policy
+      // refuses the `unlisted` role, exactly as the API does.
+      const t = await viewsApp({ views: [tasks] })
+      const refused = actor('2', ['unlisted'])
+      expect((await t.json('GET', '/api/tasks', { actor: refused })).status).toBe(403)
+      expect(await ids(t, refused)).toEqual([])
+      expect(await ids(t)).toEqual(['resource-views.tasks'])
     })
   })
 
-  test('without a model catalog (a framework below 0.6) no screen is registered', async () => {
-    const t = await viewsApp({ views: [tasks, holidays], catalog: null })
-    expect(await screens(t)).toEqual([])
+  test('without a model catalog (not the v2 Application) no screen is registered, loudly', () => {
+    const logger = new MemoryLogger()
+    const registered: unknown[] = []
+    // A screen registry but no catalog: the screens can't be gated, so none is served.
+    const app = {
+      container: { has: (key: unknown) => key === ScreenRegistryToken },
+      make: (() => ({ for: () => ({ add: (entry: unknown) => registered.push(entry) }) })) as never,
+    }
+    const checked = usableViews([tasks], logger, resources)
+    expect(checked).toHaveLength(1)
+    expect(
+      registerViewScreens(app as never, checked, readSettings(undefined), logger, undefined),
+    ).toBe(false)
+    expect(registered).toEqual([])
     // Views to serve but no way to gate them: an outage an operator must see.
-    expect(t.logger.messages('warn')).toContain('resource_views.framework_too_old')
+    expect(logger.messages('warn')).toContain('resource_views.framework_too_old')
   })
 
   test('two views with one name are both switched off, reported once', async () => {

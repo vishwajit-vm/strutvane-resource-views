@@ -1,13 +1,13 @@
 # strutvane-resource-views
 
-> **Status: 0.1 in development** (branch `feat/resource-views-0.1`, not on npm yet). Design: hub [RFC-0037](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0037-resource-views.md) (accepted). Released only once `@strutvane/framework` 0.6 is on npm, with or after the `@strutvane/ui` release that draws the two screen types.
+> **Status: 0.1 ready for its first release** (branch `feat/resource-views-0.1`, not on npm yet). Design: hub [RFC-0037](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0037-resource-views.md) (accepted). Built and tested against `@strutvane/framework` 0.6.2; `@strutvane/ui` 0.6.0 draws both screen types.
 
 **Kanban boards and calendars** over any model of a [Strutvane](https://github.com/vishwajit-vm/strutvane) app, in the spirit of Filament's Flowforge and FullCalendar plugins. Every card and every drag goes through the model's own CRUD API, so its policy, validation and tenancy decide; this package adds no endpoint of its own.
 
 | | |
 |---|---|
 | Package | `@strutvane/resource-views` |
-| Needs | `@strutvane/framework` `>=0.6.0 <0.7.0` (peer: its model catalog decides who sees a screen); the `@strutvane/ui` release that draws `resource-board` and `resource-calendar` screens (hub#102, not released yet: until then the screens are served but not drawn) |
+| Needs | `@strutvane/framework` `^0.6.0` (peer: its model catalog decides who sees a screen); `@strutvane/ui` `^0.6.0` to draw the `resource-board` and `resource-calendar` screens |
 | Part of | [Strutvane](https://github.com/vishwajit-vm/strutvane), a TypeScript framework and package ecosystem for B2B apps, in the spirit of Laravel |
 | Docs | https://vishwajit-vm.github.io/strutvane-docs/ |
 | License | MIT © Vishwajit Mall |
@@ -59,7 +59,9 @@ The views have one source: the installer's provider passes them as `createResour
 
 Views are checked against the model when the app starts: the grouping column must be a fillable enum the API can filter, the position a fillable, sortable number, the calendar columns sortable dates or timestamps of one kind, and no view may use a hidden column or the tenant column. A view that doesn't fit is switched off and logged through the framework logger (`resource_views.view_invalid`, with its file and line; locally the console channel shows it); the app and every other view keep working. The same happens when the model catalog has no usable class for the view's table.
 
-Lane labels are catalog texts: translate `resource-views.view.<name>.lane.<value>` in your own catalog (a value that can't be a key segment, such as one with a space, uses `lane.-<index>`).
+Lane labels are catalog texts: translate `resource-views.view.<name>.lane.<value>` in your own catalog. A value that can't be one lowercase key segment (an uppercase letter, a space, a dot, a non-ASCII letter) uses `lane.-<first 16 hex digits of its SHA-256>` instead, so the key always follows the value, never its position.
+
+A lane value is sent back unchanged as a filter and a write, so an enum value with control or invisible characters, or with leading, trailing or repeated spaces, switches the board off at boot (with a message) instead of being served.
 
 ## Settings (`config/resource-views.ts`)
 
